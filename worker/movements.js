@@ -45,7 +45,9 @@ const SCHEMA = [
     notes TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     completed_at TEXT,
-    request_id TEXT
+    request_id TEXT,
+    created_by TEXT,
+    completed_by TEXT
   )`,
   "CREATE INDEX IF NOT EXISTS idx_movements_type ON stock_movements (movement_type, status)",
   "CREATE INDEX IF NOT EXISTS idx_movements_stock ON stock_movements (stock_id)",
@@ -55,16 +57,28 @@ const SCHEMA = [
 
 let schemaReady = null;
 
+// Columns added after stock_movements was first deployed.
+const LATER_COLUMNS = ["created_by TEXT", "completed_by TEXT"];
+
+async function migrate(env, extraSchema) {
+  await env.DB.batch([...SCHEMA, ...extraSchema].map((sql) => env.DB.prepare(sql)));
+  const { results } = await env.DB.prepare("PRAGMA table_info(stock_movements)").all();
+  const existing = new Set(results.map((row) => row.name));
+  for (const column of LATER_COLUMNS) {
+    if (!existing.has(column.split(" ")[0])) {
+      await env.DB.prepare(`ALTER TABLE stock_movements ADD COLUMN ${column}`).run();
+    }
+  }
+}
+
 // Workers Builds deploys code but does not apply D1 migrations, so make sure
-// the tables exist once per isolate. Every statement is IF NOT EXISTS.
-export function ensureSchema(env) {
+// the tables exist once per isolate. Every statement is idempotent.
+export function ensureSchema(env, extraSchema = []) {
   if (!schemaReady) {
-    schemaReady = env.DB
-      .batch(SCHEMA.map((sql) => env.DB.prepare(sql)))
-      .catch((error) => {
-        schemaReady = null;
-        throw error;
-      });
+    schemaReady = migrate(env, extraSchema).catch((error) => {
+      schemaReady = null;
+      throw error;
+    });
   }
   return schemaReady;
 }
@@ -130,10 +144,12 @@ function insertMovement(env, fields, condition = "", conditionParams = [], reque
       `INSERT INTO stock_movements
         (movement_type, status, stock_id, item_code, item_name, unit,
          quantity, quantity_change, from_location, to_location,
-         reference, party, reason, notes, completed_at, request_id)
+         reference, party, reason, notes, completed_at, request_id,
+         created_by, completed_by)
        SELECT ?, ?, id, item_code, item_name, unit,
          ?, ?, ?, ?, ?, ?, ?, ?,
-         CASE WHEN ? = 'COMPLETED' THEN datetime('now') ELSE NULL END, ?
+         CASE WHEN ? = 'COMPLETED' THEN datetime('now') ELSE NULL END, ?,
+         ?, CASE WHEN ? = 'COMPLETED' THEN ? ELSE NULL END
        FROM stock
        WHERE id = ?${condition ? ` AND (${condition})` : ""}
        RETURNING *`
@@ -151,6 +167,9 @@ function insertMovement(env, fields, condition = "", conditionParams = [], reque
       fields.notes ?? null,
       status,
       requestId,
+      fields.created_by ?? null,
+      status,
+      fields.created_by ?? null,
       fields.stock_id,
       ...conditionParams
     );
@@ -176,9 +195,10 @@ async function applyMovement(env, fields, condition, conditionParams, setClause,
   return movement;
 }
 
-export async function logAdjustment(env, stockIdValue, change, notes) {
+export async function logAdjustment(env, stockIdValue, change, notes, actor) {
   if (!change) return;
   await insertMovement(env, {
+    created_by: actor ?? null,
     movement_type: "ADJUSTMENT",
     stock_id: stockIdValue,
     quantity: Math.abs(change),
@@ -232,7 +252,7 @@ export async function listMovements(env, url) {
   return results;
 }
 
-export async function createIncoming(env, request) {
+export async function createIncoming(env, request, user) {
   const body = await readJson(request);
   const id = stockId(body.stock_id);
   const quantity = positiveQuantity(body.quantity);
@@ -241,6 +261,7 @@ export async function createIncoming(env, request) {
   return applyMovement(
     env,
     {
+      created_by: user?.name,
       movement_type: "INCOMING",
       stock_id: id,
       quantity,
@@ -258,7 +279,7 @@ export async function createIncoming(env, request) {
   );
 }
 
-export async function createOutgoing(env, request) {
+export async function createOutgoing(env, request, user) {
   const body = await readJson(request);
   const id = stockId(body.stock_id);
   const quantity = positiveQuantity(body.quantity);
@@ -272,6 +293,7 @@ export async function createOutgoing(env, request) {
   return applyMovement(
     env,
     {
+      created_by: user?.name,
       movement_type: "OUTGOING",
       status: "PENDING",
       stock_id: id,
@@ -292,7 +314,7 @@ export async function createOutgoing(env, request) {
   );
 }
 
-async function finishOutgoing(env, id, nextStatus) {
+async function finishOutgoing(env, id, nextStatus, user) {
   const movement = await getMovement(env, id);
   if (movement.movement_type !== "OUTGOING" || movement.status !== "PENDING") {
     throw new HttpError(409, "Hanya pesanan keluar yang masih pending boleh dikemas kini.");
@@ -309,12 +331,13 @@ async function finishOutgoing(env, id, nextStatus) {
            status = ?,
            quantity_change = ?,
            completed_at = datetime('now'),
+           completed_by = ?,
            request_id = ?
          WHERE id = ? AND status = 'PENDING'
            AND EXISTS (SELECT 1 FROM stock WHERE id = ? AND quantity >= ?)
          RETURNING *`
       )
-      .bind(nextStatus, dispatch ? -q : 0, requestId, id, movement.stock_id, dispatch ? q : 0),
+      .bind(nextStatus, dispatch ? -q : 0, user?.name ?? null, requestId, id, movement.stock_id, dispatch ? q : 0),
     env.DB
       .prepare(
         `UPDATE stock SET
@@ -332,15 +355,15 @@ async function finishOutgoing(env, id, nextStatus) {
   return updated;
 }
 
-export function dispatchOutgoing(env, id) {
-  return finishOutgoing(env, id, "COMPLETED");
+export function dispatchOutgoing(env, id, user) {
+  return finishOutgoing(env, id, "COMPLETED", user);
 }
 
-export function cancelOutgoing(env, id) {
-  return finishOutgoing(env, id, "CANCELLED");
+export function cancelOutgoing(env, id, user) {
+  return finishOutgoing(env, id, "CANCELLED", user);
 }
 
-export async function createTransfer(env, request) {
+export async function createTransfer(env, request, user) {
   const body = await readJson(request);
   const id = stockId(body.stock_id);
   const toLocation = text(body.to_location);
@@ -354,6 +377,7 @@ export async function createTransfer(env, request) {
   return applyMovement(
     env,
     {
+      created_by: user?.name,
       movement_type: "TRANSFER",
       stock_id: id,
       quantity: Number(item.quantity),
@@ -370,7 +394,7 @@ export async function createTransfer(env, request) {
   );
 }
 
-export async function createScrap(env, request) {
+export async function createScrap(env, request, user) {
   const body = await readJson(request);
   const id = stockId(body.stock_id);
   const quantity = positiveQuantity(body.quantity);
@@ -387,6 +411,7 @@ export async function createScrap(env, request) {
   return applyMovement(
     env,
     {
+      created_by: user?.name,
       movement_type: type,
       stock_id: id,
       quantity,

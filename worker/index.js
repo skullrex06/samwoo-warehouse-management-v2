@@ -1,4 +1,18 @@
 import {
+  AUTH_SCHEMA,
+  authenticate,
+  requireAdmin,
+  authStatus,
+  setupAdmin,
+  login,
+  logout,
+  me,
+  changeOwnPassword,
+  listUsers,
+  createUser,
+  updateUser,
+} from "./auth.js";
+import {
   HttpError,
   ensureSchema,
   listMovements,
@@ -76,7 +90,7 @@ async function readStockBody(request) {
   return validateStockPayload(body ?? {});
 }
 
-async function createStock(request, env) {
+async function createStock(request, env, user) {
   const { item, error } = await readStockBody(request);
   if (error) {
     return jsonResponse({ success: false, error }, 400);
@@ -113,7 +127,7 @@ async function createStock(request, env) {
     )
     .first();
 
-  await logAdjustment(env, created.id, Number(created.quantity), "Stok permulaan");
+  await logAdjustment(env, created.id, Number(created.quantity), "Stok permulaan", user.name);
 
   return jsonResponse({ success: true, data: created }, 201);
 }
@@ -129,7 +143,7 @@ async function stockHasColumn(env, column) {
   return stockColumnCache.has(column);
 }
 
-async function updateStock(id, request, env) {
+async function updateStock(id, request, env, user) {
   const { item, error } = await readStockBody(request);
   if (error) {
     return jsonResponse({ success: false, error }, 400);
@@ -201,7 +215,8 @@ async function updateStock(id, request, env) {
     env,
     id,
     Number(updated.quantity) - Number(current.quantity),
-    "Pelarasan manual"
+    "Pelarasan manual",
+    user.name
   );
 
   return jsonResponse({ success: true, data: updated });
@@ -244,15 +259,49 @@ function errorResponse(error) {
   );
 }
 
+// Route table: [method, path pattern, access, handler(ctx)].
+// access: "public" | "user" | "admin"
+const routes = [
+  ["GET", /^\/api\/auth\/status$/, "public", ({ env }) => authStatus(env)],
+  ["POST", /^\/api\/auth\/setup$/, "public", ({ env, request }) => setupAdmin(env, request)],
+  ["POST", /^\/api\/auth\/login$/, "public", ({ env, request }) => login(env, request)],
+  ["POST", /^\/api\/auth\/logout$/, "public", ({ env, request }) => logout(env, request)],
+  ["GET", /^\/api\/auth\/me$/, "user", ({ user }) => me(user)],
+  ["POST", /^\/api\/auth\/password$/, "user", ({ env, request, user }) => changeOwnPassword(env, request, user)],
+
+  ["GET", /^\/api\/users$/, "admin", ({ env }) => listUsers(env)],
+  ["POST", /^\/api\/users$/, "admin", ({ env, request }) => createUser(env, request)],
+  ["PUT", /^\/api\/users\/(\d+)$/, "admin", ({ env, request, user, params }) =>
+    updateUser(env, request, Number(params[0]), user)],
+
+  ["GET", /^\/api\/stock$/, "user", async ({ env }) =>
+    (await env.DB.prepare("SELECT * FROM stock ORDER BY item_code LIMIT 2000").all()).results],
+  ["POST", /^\/api\/stock$/, "user", ({ env, request, user }) => createStock(request, env, user)],
+  ["PUT", /^\/api\/stock\/(\d+)$/, "user", ({ env, request, user, params }) =>
+    updateStock(Number(params[0]), request, env, user)],
+  ["DELETE", /^\/api\/stock\/(\d+)$/, "admin", ({ env, params }) => deleteStock(Number(params[0]), env)],
+
+  ["GET", /^\/api\/movements$/, "user", ({ env, url }) => listMovements(env, url)],
+  ["POST", /^\/api\/movements\/incoming$/, "user", ({ env, request, user }) => created(createIncoming(env, request, user))],
+  ["POST", /^\/api\/movements\/outgoing$/, "user", ({ env, request, user }) => created(createOutgoing(env, request, user))],
+  ["POST", /^\/api\/movements\/transfer$/, "user", ({ env, request, user }) => created(createTransfer(env, request, user))],
+  ["POST", /^\/api\/movements\/scrap$/, "user", ({ env, request, user }) => created(createScrap(env, request, user))],
+  ["POST", /^\/api\/movements\/(\d+)\/dispatch$/, "user", ({ env, user, params }) =>
+    dispatchOutgoing(env, Number(params[0]), user)],
+  ["POST", /^\/api\/movements\/(\d+)\/cancel$/, "user", ({ env, user, params }) =>
+    cancelOutgoing(env, Number(params[0]), user)],
+];
+
+async function created(promise) {
+  return jsonResponse({ success: true, data: await promise }, 201);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
-      return new Response(null, {
-        status: 204,
-        headers: corsHeaders,
-      });
+      return new Response(null, { status: 204, headers: corsHeaders });
     }
 
     if (request.method === "GET" && url.pathname === "/api/health") {
@@ -263,94 +312,31 @@ export default {
       });
     }
 
-    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") {
-      try {
-        await ensureSchema(env);
-      } catch (error) {
-        return errorResponse(error);
+    const pathMatches = routes.filter(([, pattern]) => pattern.test(url.pathname));
+    const route = pathMatches.find(([method]) => method === request.method);
+
+    if (!route) {
+      if (pathMatches.length) {
+        return jsonResponse({ success: false, error: "Method not allowed." }, 405);
       }
+      return jsonResponse({ message: "Samwoo Warehouse API", health: "/api/health" }, url.pathname === "/" ? 200 : 404);
     }
 
-    if (request.method === "GET" && url.pathname === "/api/movements") {
-      try {
-        return jsonResponse({ success: true, data: await listMovements(env, url) });
-      } catch (error) {
-        return errorResponse(error);
+    const [, pattern, access, handler] = route;
+    try {
+      await ensureSchema(env, AUTH_SCHEMA);
+
+      let user = null;
+      if (access !== "public") {
+        user = await authenticate(env, request);
+        if (access === "admin") requireAdmin(user);
       }
+
+      const params = url.pathname.match(pattern).slice(1);
+      const result = await handler({ env, request, url, user, params });
+      return result instanceof Response ? result : jsonResponse({ success: true, data: result });
+    } catch (error) {
+      return errorResponse(error);
     }
-
-    const createHandlers = {
-      "/api/movements/incoming": createIncoming,
-      "/api/movements/outgoing": createOutgoing,
-      "/api/movements/transfer": createTransfer,
-      "/api/movements/scrap": createScrap,
-    };
-    if (request.method === "POST" && createHandlers[url.pathname]) {
-      try {
-        const movement = await createHandlers[url.pathname](env, request);
-        return jsonResponse({ success: true, data: movement }, 201);
-      } catch (error) {
-        return errorResponse(error);
-      }
-    }
-
-    const actionMatch = url.pathname.match(/^\/api\/movements\/(\d+)\/(dispatch|cancel)$/);
-    if (request.method === "POST" && actionMatch) {
-      try {
-        const id = Number(actionMatch[1]);
-        const movement =
-          actionMatch[2] === "dispatch"
-            ? await dispatchOutgoing(env, id)
-            : await cancelOutgoing(env, id);
-        return jsonResponse({ success: true, data: movement });
-      } catch (error) {
-        return errorResponse(error);
-      }
-    }
-
-    if (request.method === "GET" && url.pathname === "/api/stock") {
-      try {
-        const result = await env.DB
-          .prepare("SELECT * FROM stock ORDER BY item_code LIMIT 500")
-          .all();
-
-        return jsonResponse({
-          success: true,
-          data: result.results,
-        });
-      } catch (error) {
-        return jsonResponse(
-          { success: false, error: error.message },
-          500
-        );
-      }
-    }
-
-    if (request.method === "POST" && url.pathname === "/api/stock") {
-      try {
-        return await createStock(request, env);
-      } catch (error) {
-        return errorResponse(error);
-      }
-    }
-
-    const stockItemMatch = url.pathname.match(/^\/api\/stock\/(\d+)$/);
-    if (stockItemMatch && (request.method === "PUT" || request.method === "DELETE")) {
-      const id = Number(stockItemMatch[1]);
-      try {
-        return request.method === "PUT"
-          ? await updateStock(id, request, env)
-          : await deleteStock(id, env);
-      } catch (error) {
-        return errorResponse(error);
-      }
-    }
-
-    return jsonResponse({
-      message: "Samwoo Warehouse API",
-      health: "/api/health",
-      stock: "/api/stock",
-      movements: "/api/movements",
-    });
   },
 };

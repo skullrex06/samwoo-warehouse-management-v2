@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   notes TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   completed_at TEXT,
-  request_id TEXT
+  request_id TEXT,
+  created_by TEXT,
+  completed_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_movements_type ON stock_movements (movement_type, status);
 CREATE INDEX IF NOT EXISTS idx_movements_stock ON stock_movements (stock_id);

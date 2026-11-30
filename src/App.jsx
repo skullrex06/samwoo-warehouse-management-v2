@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
   History,
+  KeyRound,
+  LogOut,
+  Users,
   LayoutDashboard,
   Menu,
   Package,
@@ -15,6 +19,9 @@ import {
 } from "lucide-react";
 import { apiRequest } from "./api.js";
 import { isLowStock } from "./format.js";
+import { useAuth } from "./auth.jsx";
+import UsersPage, { initials } from "./pages/UsersPage.jsx";
+import { ChangePasswordDrawer, UserFormDrawer } from "./components/UserDrawers.jsx";
 import { useFeedback } from "./components/Feedback.jsx";
 import MovementDrawer from "./components/MovementDrawer.jsx";
 import StockFormDrawer from "./components/StockFormDrawer.jsx";
@@ -31,8 +38,46 @@ const routes = [
   { slug: "outgoing", label: "Outgoing", icon: Truck, group: "Operations", subtitle: "Orders reserved and dispatched to customers", primary: { label: "New outgoing", run: (a) => a.openMovement("outgoing") } },
   { slug: "transfers", label: "Transfers", icon: ArrowLeftRight, group: "Operations", subtitle: "Item moves between warehouse locations", primary: { label: "New transfer", run: (a) => a.openMovement("transfer") } },
   { slug: "scrap", label: "Scrap & Defect", icon: AlertTriangle, group: "Operations", subtitle: "Damaged and written-off stock", primary: { label: "Record scrap / defect", run: (a) => a.openMovement("scrap") } },
+  { slug: "users", label: "Users", icon: Users, group: "Admin", adminOnly: true, subtitle: "Team accounts and access", primary: { label: "Add user", run: (a) => a.openUserForm() } },
 ];
-const groups = ["Overview", "Inventory", "Operations"];
+const groups = ["Overview", "Inventory", "Operations", "Admin"];
+
+function UserMenu({ user, onChangePassword, onSignOut }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event) => !ref.current?.contains(event.target) && setOpen(false);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+
+  return (
+    <div className="user-menu" ref={ref}>
+      <button className="user-trigger" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}>
+        <span className="avatar">{initials(user.name)}</span>
+        <ChevronDown size={14} className="hide-sm" />
+      </button>
+      {open && (
+        <div className="menu menu-anchored" role="menu">
+          <div className="menu-header">
+            <strong>{user.name}</strong>
+            <span>
+              @{user.username} · {user.role === "ADMIN" ? "Admin" : "Staff"}
+            </span>
+          </div>
+          <button role="menuitem" onClick={() => { setOpen(false); onChangePassword(); }}>
+            <KeyRound size={15} /> Change password
+          </button>
+          <button role="menuitem" className="danger" onClick={() => { setOpen(false); onSignOut(); }}>
+            <LogOut size={15} /> Sign out
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function readHash() {
   const [path, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
@@ -74,6 +119,8 @@ function useLiveData() {
 
 export default function App() {
   const { notify, confirm } = useFeedback();
+  const auth = useAuth();
+  const [usersRefresh, setUsersRefresh] = useState(0);
   const { stock, movements, loading, error, updatedAt, reload } = useLiveData();
   const [route, setRoute] = useState(readHash);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -90,7 +137,8 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const current = routes.find((r) => r.slug === route.slug);
+  const visibleRoutes = routes.filter((r) => !r.adminOnly || auth.isAdmin);
+  const current = visibleRoutes.find((r) => r.slug === route.slug) ?? visibleRoutes[0];
   const pendingCount = movements.filter((m) => m.movement_type === "OUTGOING" && m.status === "PENDING").length;
   const lowCount = stock.filter(isLowStock).length;
   const badges = { outgoing: pendingCount, stock: lowCount };
@@ -125,6 +173,8 @@ export default function App() {
     openMovement: (kind, stockId) => setDrawer({ type: "movement", kind, stockId }),
     openStockForm: (item) => setDrawer({ type: "stockForm", item }),
     openStockDetail: (item) => setDrawer({ type: "stockDetail", id: item.id }),
+    openUserForm: (user) => setDrawer({ type: "userForm", user }),
+    canDelete: auth.isAdmin,
     dispatch: (m) => finishOrder(m, "dispatch"),
     cancel: (m) => finishOrder(m, "cancel"),
     async deleteStock(item) {
@@ -164,7 +214,7 @@ export default function App() {
           { value: "out", label: "Out", match: (m) => Number(m.quantity_change) < 0 },
           { value: "other", label: "Other", match: (m) => !Number(m.quantity_change) },
         ]}
-        columns={["date", "type", "item", "quantity", "change", "details", "reference", "status"]}
+        columns={["date", "type", "item", "quantity", "change", "details", "reference", "by", "status"]}
         emptyIcon={History}
         emptyTitle="No movements yet"
         emptyMessage="Receiving, dispatching and adjusting stock will build up the history here."
@@ -224,6 +274,9 @@ export default function App() {
         exportName="transfers"
       />
     ),
+    users: auth.isAdmin && (
+      <UsersPage currentUser={auth.user} openUserForm={actions.openUserForm} refreshKey={usersRefresh} />
+    ),
     scrap: (
       <MovementListPage
         {...shared}
@@ -256,10 +309,10 @@ export default function App() {
         </div>
 
         <nav className="nav">
-          {groups.map((group) => (
+          {groups.filter((group) => visibleRoutes.some((r) => r.group === group)).map((group) => (
             <div key={group} className="nav-group">
               <span className="nav-group-label">{group}</span>
-              {routes
+              {visibleRoutes
                 .filter((r) => r.group === group)
                 .map((r) => {
                   const Icon = r.icon;
@@ -320,6 +373,11 @@ export default function App() {
                 <span className="hide-sm">{current.primary.label}</span>
               </button>
             )}
+            <UserMenu
+              user={auth.user}
+              onChangePassword={() => setDrawer({ type: "password" })}
+              onSignOut={auth.signOut}
+            />
           </div>
         </header>
 
@@ -334,7 +392,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {pages[route.slug]}
+          {pages[current.slug]}
         </main>
       </div>
 
@@ -348,6 +406,15 @@ export default function App() {
           onSaved={reload}
         />
       )}
+      {drawer?.type === "userForm" && (
+        <UserFormDrawer
+          user={drawer.user}
+          currentUserId={auth.user.id}
+          onClose={closeDrawer}
+          onSaved={() => setUsersRefresh((n) => n + 1)}
+        />
+      )}
+      {drawer?.type === "password" && <ChangePasswordDrawer onClose={closeDrawer} />}
       {drawer?.type === "stockForm" && (
         <StockFormDrawer item={drawer.item} stock={stock} onClose={closeDrawer} onSaved={reload} />
       )}
@@ -358,7 +425,7 @@ export default function App() {
           onClose={closeDrawer}
           onAction={actions.openMovement}
           onEdit={actions.openStockForm}
-          onDelete={actions.deleteStock}
+          onDelete={auth.isAdmin ? actions.deleteStock : null}
         />
       )}
     </div>
