@@ -12,8 +12,22 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import { API_URL, apiRequest } from "./api.js";
+import { isLowStock } from "./format.js";
+import MovementTable from "./components/MovementTable.jsx";
+import IncomingPage from "./pages/IncomingPage.jsx";
+import OutgoingPage from "./pages/OutgoingPage.jsx";
+import TransfersPage from "./pages/TransfersPage.jsx";
+import ScrapPage from "./pages/ScrapPage.jsx";
+import HistoryPage from "./pages/HistoryPage.jsx";
 
-const API_URL = "https://samwoo-warehouse-api.umayaris06.workers.dev";
+const movementPages = {
+  Incoming: IncomingPage,
+  Outgoing: OutgoingPage,
+  Transfers: TransfersPage,
+  "Movement History": HistoryPage,
+  "Scrap & Defect": ScrapPage,
+};
 
 const navigation = [
   { label: "Dashboard", icon: LayoutDashboard },
@@ -48,11 +62,6 @@ const stockColumns = [
   { key: "location", label: "Location" },
 ];
 
-function isLowStock(item) {
-  const minStock = Number(item.min_stock);
-  return minStock > 0 && Number(item.quantity) <= minStock;
-}
-
 function stockCellValue(item, key) {
   if (key === "available") {
     return Number(item.quantity || 0) - Number(item.reserved_quantity || 0);
@@ -82,6 +91,27 @@ export default function App() {
   const [stockForm, setStockForm] = useState(emptyStockForm);
   const [editingId, setEditingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+
+  const [movements, setMovements] = useState([]);
+  const [loadingMovements, setLoadingMovements] = useState(false);
+  const [movementsError, setMovementsError] = useState("");
+
+  async function loadMovements() {
+    setLoadingMovements(true);
+    setMovementsError("");
+    try {
+      const data = await apiRequest("/api/movements?limit=1000");
+      setMovements(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setMovementsError(error.message || "Gagal mendapatkan rekod pergerakan.");
+    } finally {
+      setLoadingMovements(false);
+    }
+  }
+
+  async function reloadAll() {
+    await Promise.all([loadStock(), loadMovements()]);
+  }
 
   async function loadStock() {
     setLoadingStock(true);
@@ -155,7 +185,7 @@ export default function App() {
       }
 
       if (editingId === item.id) closeStockForm();
-      await loadStock();
+      await reloadAll();
     } catch (error) {
       setStockError(error.message || "Tidak dapat memadam stok.");
     } finally {
@@ -220,7 +250,7 @@ export default function App() {
       }
 
       closeStockForm();
-      await loadStock();
+      await reloadAll();
     } catch (error) {
       setAddStockError(error.message || "Tidak dapat menyimpan stok.");
     } finally {
@@ -229,10 +259,18 @@ export default function App() {
   }
 
   useEffect(() => {
-    loadStock();
+    reloadAll();
   }, []);
 
   const lowStockItems = stock.filter(isLowStock);
+  const pendingOutgoing = movements.filter(
+    (m) => m.movement_type === "OUTGOING" && m.status === "PENDING"
+  );
+  const monthPrefix = new Date().toISOString().slice(0, 7);
+  const incomingThisMonth = movements.filter(
+    (m) => m.movement_type === "INCOMING" && String(m.created_at).startsWith(monthPrefix)
+  );
+  const MovementPage = movementPages[activePage];
 
   return (
     <div className="app-shell">
@@ -304,14 +342,14 @@ export default function App() {
 
                 <article className="stat-card">
                   <span>Pending Outgoing</span>
-                  <strong>—</strong>
-                  <small>Not connected yet</small>
+                  <strong>{loadingMovements ? "…" : pendingOutgoing.length}</strong>
+                  <small>Orders reserved, awaiting dispatch</small>
                 </article>
 
                 <article className="stat-card">
-                  <span>Incoming Records</span>
-                  <strong>—</strong>
-                  <small>Not connected yet</small>
+                  <span>Incoming This Month</span>
+                  <strong>{loadingMovements ? "…" : incomingThisMonth.length}</strong>
+                  <small>Receiving records this month</small>
                 </article>
 
                 <article className="stat-card">
@@ -321,11 +359,32 @@ export default function App() {
                 </article>
               </div>
 
+              {lowStockItems.length > 0 && (
+                <article className="panel">
+                  <h3>Low Stock Alerts</h3>
+                  <ul className="alert-list">
+                    {lowStockItems.slice(0, 8).map((item) => (
+                      <li key={item.id}>
+                        <strong>{item.item_code}</strong> {item.item_name}
+                        <span>
+                          {item.quantity} / min {item.min_stock} {item.unit}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </article>
+              )}
+
               <article className="panel">
                 <h3>Recent Activity</h3>
-                <p className="empty-state">
-                  Activity records will appear after the movement API is added.
-                </p>
+                {movementsError && <p className="error-message">{movementsError}</p>}
+                <MovementTable
+                  movements={movements.slice(0, 8)}
+                  columns={["date", "type", "item", "quantity", "change", "status"]}
+                  emptyMessage={
+                    loadingMovements ? "Loading…" : "Belum ada pergerakan stok direkodkan."
+                  }
+                />
               </article>
             </>
           )}
@@ -429,6 +488,12 @@ export default function App() {
                       name="reserved_quantity"
                       value={stockForm.reserved_quantity}
                       onChange={updateStockForm}
+                      disabled={editingId != null}
+                      title={
+                        editingId != null
+                          ? "Dikawal oleh pesanan Outgoing yang pending"
+                          : undefined
+                      }
                     />
                   </label>
 
@@ -549,13 +614,15 @@ export default function App() {
             </article>
           )}
 
-          {activePage !== "Dashboard" && activePage !== "Stock" && (
-            <article className="panel">
-              <h2>{activePage}</h2>
-              <p className="empty-state">
-                This module will be built in the next steps.
-              </p>
-            </article>
+          {MovementPage && (
+            <MovementPage
+              stock={stock}
+              movements={movements}
+              loading={loadingMovements || loadingStock}
+              error={movementsError || stockError}
+              onRefresh={reloadAll}
+              onChanged={reloadAll}
+            />
           )}
         </section>
       </main>

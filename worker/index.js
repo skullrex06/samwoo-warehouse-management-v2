@@ -1,3 +1,17 @@
+import {
+  HttpError,
+  ensureSchema,
+  listMovements,
+  createIncoming,
+  createOutgoing,
+  dispatchOutgoing,
+  cancelOutgoing,
+  createTransfer,
+  createScrap,
+  logAdjustment,
+  hasPendingOutgoing,
+} from "./movements.js";
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
@@ -99,6 +113,8 @@ async function createStock(request, env) {
     )
     .first();
 
+  await logAdjustment(env, created.id, Number(created.quantity), "Stok permulaan");
+
   return jsonResponse({ success: true, data: created }, 201);
 }
 
@@ -120,12 +136,24 @@ async function updateStock(id, request, env) {
   }
 
   const current = await env.DB
-    .prepare("SELECT id FROM stock WHERE id = ?")
+    .prepare("SELECT * FROM stock WHERE id = ?")
     .bind(id)
     .first();
 
   if (!current) {
     return jsonResponse({ success: false, error: "Rekod stok tidak dijumpai." }, 404);
+  }
+
+  // Reserved quantity is managed by pending outgoing orders, not by edits.
+  item.reserved_quantity = Number(current.reserved_quantity) || 0;
+  if (item.quantity < item.reserved_quantity) {
+    return jsonResponse(
+      {
+        success: false,
+        error: `Quantity tidak boleh kurang daripada kuantiti reserved (${item.reserved_quantity}).`,
+      },
+      400
+    );
   }
 
   const duplicate = await env.DB
@@ -169,10 +197,27 @@ async function updateStock(id, request, env) {
     return jsonResponse({ success: false, error: "Rekod stok tidak dijumpai." }, 404);
   }
 
+  await logAdjustment(
+    env,
+    id,
+    Number(updated.quantity) - Number(current.quantity),
+    "Pelarasan manual"
+  );
+
   return jsonResponse({ success: true, data: updated });
 }
 
 async function deleteStock(id, env) {
+  if (await hasPendingOutgoing(env, id)) {
+    return jsonResponse(
+      {
+        success: false,
+        error: "Item ini ada pesanan keluar yang masih pending. Hantar atau batalkan dahulu.",
+      },
+      409
+    );
+  }
+
   const deleted = await env.DB
     .prepare("DELETE FROM stock WHERE id = ? RETURNING id")
     .bind(id)
@@ -186,6 +231,9 @@ async function deleteStock(id, env) {
 }
 
 function errorResponse(error) {
+  if (error instanceof HttpError) {
+    return jsonResponse({ success: false, error: error.message }, error.status);
+  }
   const duplicate = /UNIQUE constraint failed/i.test(error.message);
   return jsonResponse(
     {
@@ -213,6 +261,51 @@ export default {
         service: "samwoo-warehouse-api",
         database: Boolean(env.DB),
       });
+    }
+
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") {
+      try {
+        await ensureSchema(env);
+      } catch (error) {
+        return errorResponse(error);
+      }
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/movements") {
+      try {
+        return jsonResponse({ success: true, data: await listMovements(env, url) });
+      } catch (error) {
+        return errorResponse(error);
+      }
+    }
+
+    const createHandlers = {
+      "/api/movements/incoming": createIncoming,
+      "/api/movements/outgoing": createOutgoing,
+      "/api/movements/transfer": createTransfer,
+      "/api/movements/scrap": createScrap,
+    };
+    if (request.method === "POST" && createHandlers[url.pathname]) {
+      try {
+        const movement = await createHandlers[url.pathname](env, request);
+        return jsonResponse({ success: true, data: movement }, 201);
+      } catch (error) {
+        return errorResponse(error);
+      }
+    }
+
+    const actionMatch = url.pathname.match(/^\/api\/movements\/(\d+)\/(dispatch|cancel)$/);
+    if (request.method === "POST" && actionMatch) {
+      try {
+        const id = Number(actionMatch[1]);
+        const movement =
+          actionMatch[2] === "dispatch"
+            ? await dispatchOutgoing(env, id)
+            : await cancelOutgoing(env, id);
+        return jsonResponse({ success: true, data: movement });
+      } catch (error) {
+        return errorResponse(error);
+      }
     }
 
     if (request.method === "GET" && url.pathname === "/api/stock") {
@@ -257,6 +350,7 @@ export default {
       message: "Samwoo Warehouse API",
       health: "/api/health",
       stock: "/api/stock",
+      movements: "/api/movements",
     });
   },
 };
