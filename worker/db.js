@@ -174,11 +174,30 @@ async function migrate(env, extraSchema) {
 
 let schemaReady = null;
 
+// Bump whenever SCHEMA, extra schemas or migrations change, so existing
+// databases run the (idempotent) migration once more.
+export const SCHEMA_VERSION = 5;
+
+// Fast path: one query when the database is already at SCHEMA_VERSION.
+async function migrateIfNeeded(env, extraSchema) {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM app_meta WHERE key = 'schema_version'").first();
+    if (Number(row?.value) === SCHEMA_VERSION) return;
+  } catch {
+    // app_meta doesn't exist yet: fall through to a full migration.
+  }
+  await migrate(env, extraSchema);
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT)"),
+    env.DB.prepare("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('schema_version', ?)").bind(String(SCHEMA_VERSION)),
+  ]);
+}
+
 // Workers Builds deploys code but does not apply D1 migrations, so make sure
 // the schema is current once per isolate. Every step is idempotent.
 export function ensureSchema(env, extraSchema = []) {
   if (!schemaReady) {
-    schemaReady = migrate(env, extraSchema).catch((error) => {
+    schemaReady = migrateIfNeeded(env, extraSchema).catch((error) => {
       schemaReady = null;
       throw error;
     });

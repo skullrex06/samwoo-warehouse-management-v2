@@ -4,6 +4,10 @@
 
 import { HttpError, dateOrNull, getLot, readJson, requireWarehouse, text } from "./db.js";
 
+const LOT_SELECT_FOR_CHECK = `
+  SELECT l.id, l.quantity, l.reserved_quantity, l.lot_no, i.item_code, i.unit
+  FROM stock_lots l JOIN items i ON i.id = l.item_id`;
+
 export { HttpError };
 
 export const MOVEMENT_TYPES = ["INCOMING", "OUTGOING", "TRANSFER", "SCRAP", "DEFECT", "ADJUSTMENT"];
@@ -206,82 +210,175 @@ export async function createIncoming(env, request, user) {
   });
 }
 
+const MAX_ORDER_LINES = 50;
+
+// SQLite raises "malformed JSON" for json('x'): used to abort a batch (and roll
+// back the whole transaction) when a guard condition fails.
+const abortUnless = (condition) => `SELECT json(CASE WHEN ${condition} THEN '{}' ELSE 'abort' END)`;
+const isAbort = (error) => /malformed JSON/i.test(error?.message ?? "");
+
+async function nextReference(env, prefix) {
+  const day = new Date().toISOString().slice(2, 10).replace(/-/g, "");
+  const base = `${prefix}-${day}-`;
+  const row = await env.DB
+    .prepare("SELECT COUNT(DISTINCT reference) AS n FROM stock_movements WHERE reference LIKE ? || '%'")
+    .bind(base)
+    .first();
+  return `${base}${String(Number(row?.n ?? 0) + 1).padStart(3, "0")}`;
+}
+
+// Creates an outgoing order with one or more lines (lot + quantity). Every
+// line is reserved now; stock is deducted on dispatch. All lines succeed or
+// none do. Accepts { lines: [{ stock_id, quantity }] } or a single
+// { stock_id, quantity }.
 export async function createOutgoing(env, request, user) {
   const body = await readJson(request);
-  const id = positiveId(body.stock_id, "Sila pilih lot stok.");
-  const quantity = positiveQuantity(body.quantity);
   const party = text(body.party);
   if (!party) throw new HttpError(400, "Sila isi pelanggan / destinasi.");
 
-  const lot = await getLot(env, id);
-  const available = Number(lot.quantity) - Number(lot.reserved_quantity);
+  const rawLines = Array.isArray(body.lines) && body.lines.length ? body.lines : [{ stock_id: body.stock_id, quantity: body.quantity }];
+  if (rawLines.length > MAX_ORDER_LINES) throw new HttpError(400, `Maksimum ${MAX_ORDER_LINES} baris setiap pesanan.`);
+  const lines = rawLines.map((line) => ({
+    sid: positiveId(line.stock_id, "Sila pilih lot stok untuk setiap baris."),
+    q: positiveQuantity(line.quantity),
+  }));
+  const linesJson = JSON.stringify(lines);
 
-  // Reserve now; quantity is deducted when the order is dispatched.
-  return applyMovement(env, {
-    fields: {
-      created_by: user?.name,
-      movement_type: "OUTGOING",
-      status: "PENDING",
-      stock_id: id,
-      quantity,
-      from_location: lot.location,
-      party,
-      reference: text(body.reference),
-      notes: text(body.notes),
-    },
-    condition: "l.quantity - l.reserved_quantity >= ?",
-    conditionParams: [quantity],
-    updates: [{ lotId: id, set: "reserved_quantity = reserved_quantity + ?", params: [quantity] }],
-    failure: new HttpError(409, `Stok tidak mencukupi. Tersedia: ${available} ${lot.unit}.`),
-  });
+  // Friendly per-lot check first (the batch re-checks atomically).
+  const { results: lots } = await env.DB
+    .prepare(
+      `${LOT_SELECT_FOR_CHECK}
+       WHERE l.id IN (SELECT json_extract(value, '$.sid') FROM json_each(?))`
+    )
+    .bind(linesJson)
+    .all();
+  const lotById = new Map(lots.map((l) => [l.id, l]));
+  const requested = new Map();
+  for (const line of lines) requested.set(line.sid, (requested.get(line.sid) ?? 0) + line.q);
+  for (const [sid, q] of requested) {
+    const lot = lotById.get(sid);
+    if (!lot) throw new HttpError(404, "Rekod stok tidak dijumpai.");
+    const available = Number(lot.quantity) - Number(lot.reserved_quantity);
+    if (q > available) {
+      throw new HttpError(
+        409,
+        `Stok tidak mencukupi untuk ${lot.item_code}${lot.lot_no ? ` lot ${lot.lot_no}` : ""}. Tersedia: ${available} ${lot.unit}.`
+      );
+    }
+  }
+
+  const reference = text(body.reference) ?? (await nextReference(env, "DO"));
+  const notes = text(body.notes);
+  const agg = `SELECT json_extract(value, '$.sid') AS sid, SUM(json_extract(value, '$.q')) AS q FROM json_each(?) GROUP BY 1`;
+
+  try {
+    const results = await env.DB.batch([
+      env.DB
+        .prepare(
+          abortUnless(`NOT EXISTS (
+            SELECT 1 FROM (${agg}) a LEFT JOIN stock_lots l ON l.id = a.sid
+            WHERE l.id IS NULL OR l.quantity - l.reserved_quantity < a.q)`)
+        )
+        .bind(linesJson),
+      env.DB
+        .prepare(
+          `INSERT INTO stock_movements
+             (movement_type, status, stock_id, item_code, item_name, unit, quantity, quantity_change,
+              from_location, reference, party, notes, created_by, warehouse, lot_no, expiry_date)
+           SELECT 'OUTGOING', 'PENDING', l.id, i.item_code, i.item_name, i.unit,
+             json_extract(j.value, '$.q'), 0, l.location, ?, ?, ?, ?, l.warehouse, NULLIF(l.lot_no, ''), l.expiry_date
+           FROM json_each(?) j
+           JOIN stock_lots l ON l.id = json_extract(j.value, '$.sid')
+           JOIN items i ON i.id = l.item_id
+           ORDER BY j.key
+           RETURNING *`
+        )
+        .bind(reference, party, notes, user?.name ?? null, linesJson),
+      env.DB
+        .prepare(
+          `UPDATE stock_lots SET reserved_quantity = reserved_quantity + a.q, updated_at = datetime('now')
+           FROM (${agg}) a WHERE stock_lots.id = a.sid`
+        )
+        .bind(linesJson),
+    ]);
+    const created = results[1].results ?? [];
+    return created.length === 1 && !Array.isArray(body.lines) ? created[0] : { reference, lines: created, ...created[0] };
+  } catch (error) {
+    if (isAbort(error)) throw new HttpError(409, "Stok telah berubah. Muat semula dan cuba lagi.");
+    throw error;
+  }
 }
 
-async function finishOutgoing(env, id, nextStatus, user) {
-  const movement = await env.DB.prepare("SELECT * FROM stock_movements WHERE id = ?").bind(id).first();
-  if (!movement) throw new HttpError(404, "Rekod pergerakan tidak dijumpai.");
-  if (movement.movement_type !== "OUTGOING" || movement.status !== "PENDING") {
+// Dispatches (deducts) or cancels (releases) pending outgoing lines, all or
+// nothing.
+async function finishOutgoingLines(env, ids, nextStatus, user) {
+  if (!ids.length) throw new HttpError(400, "Tiada baris dipilih.");
+  if (ids.length > 200) throw new HttpError(400, "Terlalu banyak baris.");
+  const idsJson = JSON.stringify(ids);
+  const dispatch = nextStatus === "COMPLETED";
+  const pending = `SELECT * FROM stock_movements WHERE id IN (SELECT value FROM json_each(?))`;
+
+  const { results: rows } = await env.DB.prepare(pending).bind(idsJson).all();
+  if (rows.length !== ids.length) throw new HttpError(404, "Rekod pergerakan tidak dijumpai.");
+  if (rows.some((m) => m.movement_type !== "OUTGOING" || m.status !== "PENDING")) {
     throw new HttpError(409, "Hanya pesanan keluar yang masih pending boleh dikemas kini.");
   }
 
-  const q = Number(movement.quantity);
-  const dispatch = nextStatus === "COMPLETED";
-  const requestId = crypto.randomUUID();
-
-  const [movementResult] = await env.DB.batch([
-    env.DB
-      .prepare(
-        `UPDATE stock_movements SET
-           status = ?, quantity_change = ?, completed_at = datetime('now'),
-           completed_by = ?, request_id = ?
-         WHERE id = ? AND status = 'PENDING'
-           AND EXISTS (SELECT 1 FROM stock_lots WHERE id = ? AND quantity >= ?)
-         RETURNING *`
-      )
-      .bind(nextStatus, dispatch ? -q : 0, user?.name ?? null, requestId, id, movement.stock_id, dispatch ? q : 0),
-    env.DB
-      .prepare(
-        `UPDATE stock_lots SET
-           quantity = quantity - ?,
-           reserved_quantity = MAX(reserved_quantity - ?, 0),
-           updated_at = datetime('now')
-         WHERE id = ? AND EXISTS (SELECT 1 FROM stock_movements WHERE request_id = ?)`
-      )
-      .bind(dispatch ? q : 0, q, movement.stock_id, requestId),
-  ]);
-
-  const updated = movementResult.results?.[0];
-  if (!updated) {
-    throw new HttpError(409, "Stok tidak mencukupi untuk dihantar, atau pesanan telah dikemas kini.");
+  const agg = `SELECT stock_id AS sid, SUM(quantity) AS q FROM stock_movements
+    WHERE id IN (SELECT value FROM json_each(?)) GROUP BY stock_id`;
+  try {
+    const results = await env.DB.batch([
+      env.DB
+        .prepare(
+          abortUnless(`(SELECT COUNT(*) FROM stock_movements WHERE id IN (SELECT value FROM json_each(?))
+              AND movement_type = 'OUTGOING' AND status = 'PENDING') = ?
+            AND NOT EXISTS (SELECT 1 FROM (${agg}) a LEFT JOIN stock_lots l ON l.id = a.sid
+              WHERE l.id IS NULL OR (? AND l.quantity < a.q))`)
+        )
+        .bind(idsJson, ids.length, idsJson, dispatch ? 1 : 0),
+      env.DB
+        .prepare(
+          `UPDATE stock_lots SET
+             quantity = quantity - (CASE WHEN ? THEN a.q ELSE 0 END),
+             reserved_quantity = MAX(reserved_quantity - a.q, 0),
+             updated_at = datetime('now')
+           FROM (${agg}) a WHERE stock_lots.id = a.sid`
+        )
+        .bind(dispatch ? 1 : 0, idsJson),
+      env.DB
+        .prepare(
+          `UPDATE stock_movements SET
+             status = ?, quantity_change = CASE WHEN ? THEN -quantity ELSE 0 END,
+             completed_at = datetime('now'), completed_by = ?
+           WHERE id IN (SELECT value FROM json_each(?)) AND status = 'PENDING'
+           RETURNING *`
+        )
+        .bind(nextStatus, dispatch ? 1 : 0, user?.name ?? null, idsJson),
+    ]);
+    return results[2].results ?? [];
+  } catch (error) {
+    if (isAbort(error)) {
+      throw new HttpError(409, "Stok tidak mencukupi untuk dihantar, atau pesanan telah dikemas kini.");
+    }
+    throw error;
   }
-  return updated;
 }
 
-export function dispatchOutgoing(env, id, user) {
-  return finishOutgoing(env, id, "COMPLETED", user);
+export async function dispatchOutgoing(env, id, user) {
+  return (await finishOutgoingLines(env, [id], "COMPLETED", user))[0];
 }
 
-export function cancelOutgoing(env, id, user) {
-  return finishOutgoing(env, id, "CANCELLED", user);
+export async function cancelOutgoing(env, id, user) {
+  return (await finishOutgoingLines(env, [id], "CANCELLED", user))[0];
+}
+
+// Body: { ids: [...] } — dispatches or cancels several lines at once.
+export async function finishOutgoingBatch(env, request, user, action) {
+  const body = await readJson(request);
+  const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number))].filter(
+    (n) => Number.isInteger(n) && n > 0
+  );
+  return finishOutgoingLines(env, ids, action === "dispatch" ? "COMPLETED" : "CANCELLED", user);
 }
 
 // Same department: moves the whole lot to a new location.
