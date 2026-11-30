@@ -137,3 +137,32 @@ export function fefoSort(a, b) {
   if (b.expiry_date) return 1;
   return String(a.item_code).localeCompare(String(b.item_code));
 }
+
+// Groups movement lines into documents (orders / receipts) by reference.
+// Lines without a reference each form their own document.
+export function documentKey(m) {
+  return m.reference ? `ref:${m.reference}` : `id:${m.id}`;
+}
+
+export function groupDocuments(movements) {
+  const map = new Map();
+  for (const m of movements) {
+    const key = documentKey(m);
+    let doc = map.get(key);
+    if (!doc) {
+      doc = { key, reference: m.reference, party: m.party, created_at: m.created_at, created_by: m.created_by, lines: [] };
+      map.set(key, doc);
+    }
+    doc.lines.push(m);
+    if (m.created_at < doc.created_at) doc.created_at = m.created_at;
+    if (!doc.party && m.party) doc.party = m.party;
+  }
+  for (const doc of map.values()) {
+    doc.lines.sort((a, b) => a.id - b.id);
+    const statuses = new Set(doc.lines.map((l) => l.status));
+    doc.status =
+      statuses.size === 1 ? [...statuses][0] : statuses.has("PENDING") ? "PARTIAL" : "COMPLETED";
+    doc.pending = doc.lines.filter((l) => l.status === "PENDING");
+  }
+  return [...map.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || b.lines[0].id - a.lines[0].id);
+}

@@ -14,6 +14,7 @@ import {
   Package,
   PackagePlus,
   Plus,
+  Printer,
   RefreshCw,
   Truck,
   XCircle,
@@ -29,6 +30,9 @@ import MovementDrawer from "./components/MovementDrawer.jsx";
 import ItemFormDrawer from "./components/ItemFormDrawer.jsx";
 import LotFormDrawer from "./components/LotFormDrawer.jsx";
 import ImportDrawer from "./components/ImportDrawer.jsx";
+import OutgoingDrawer from "./components/OutgoingDrawer.jsx";
+import OutgoingPage from "./pages/OutgoingPage.jsx";
+import PrintPage from "./pages/PrintPage.jsx";
 import StockDetailDrawer from "./components/StockDetailDrawer.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import StockPage from "./pages/StockPage.jsx";
@@ -86,8 +90,10 @@ function UserMenu({ user, onChangePassword, onSignOut }) {
 
 function readHash() {
   const [path, query = ""] = window.location.hash.replace(/^#\/?/, "").split("?");
+  const params = Object.fromEntries(new URLSearchParams(query));
+  if (path === "print") return { slug: "print", params };
   const route = routes.find((r) => r.slug === path) ?? routes[0];
-  return { slug: route.slug, params: Object.fromEntries(new URLSearchParams(query)) };
+  return { slug: route.slug, params };
 }
 
 function useLiveData() {
@@ -153,20 +159,27 @@ export default function App() {
   const lowCount = items.filter(isLowStock).length;
   const badges = { outgoing: pendingCount, stock: lowCount };
 
-  async function finishOrder(movement, action) {
+  // Dispatches or cancels one or more pending lines of an order.
+  async function finishLines(lines, doc, action) {
     const dispatching = action === "dispatch";
+    const label = doc?.reference ?? lines[0].reference ?? lines[0].item_code;
+    const summary = lines.map((m) => `${m.item_code} × ${m.quantity} ${m.unit ?? ""}`.trim()).join(", ");
     const ok = await confirm({
-      title: dispatching ? "Dispatch this order?" : "Cancel this order?",
+      title: `${dispatching ? "Dispatch" : "Cancel"} ${lines.length > 1 ? `${lines.length} lines of ` : ""}${label}?`,
       message: dispatching
-        ? `${movement.quantity} ${movement.unit ?? ""} of ${movement.item_code} to ${movement.party} will be deducted from stock.`
-        : `The ${movement.quantity} ${movement.unit ?? ""} reserved for ${movement.party} will be released back to available stock.`,
+        ? `${summary} to ${lines[0].party} will be deducted from stock.`
+        : `${summary} reserved for ${lines[0].party} will be released back to available stock.`,
       confirmLabel: dispatching ? "Dispatch" : "Cancel order",
       tone: dispatching ? "primary" : "danger",
     });
     if (!ok) return;
     try {
-      await apiRequest(`/api/movements/${movement.id}/${action}`, { method: "POST" });
-      notify(dispatching ? `Dispatched ${movement.item_code} to ${movement.party}.` : "Order cancelled.");
+      await apiRequest(`/api/movements/${action}`, { method: "POST", body: { ids: lines.map((m) => m.id) } });
+      notify(
+        dispatching
+          ? `Dispatched ${lines.length} line${lines.length === 1 ? "" : "s"} of ${label} to ${lines[0].party}.`
+          : `${lines.length} line${lines.length === 1 ? "" : "s"} of ${label} cancelled.`
+      );
       reload();
     } catch (err) {
       notify(err.message, "error");
@@ -181,7 +194,13 @@ export default function App() {
       setMenuOpen(false);
     },
     // initial: { stockId, itemId, warehouse, lotNo }
-    openMovement: (kind, initial = {}) => setDrawer({ type: "movement", kind, initial }),
+    openMovement: (kind, initial = {}) =>
+      setDrawer(kind === "outgoing" ? { type: "outgoing", initial } : { type: "movement", kind, initial }),
+    openOutgoing: (initial = {}) => setDrawer({ type: "outgoing", initial }),
+    printDocument(type, doc) {
+      const query = doc.reference ? `ref=${encodeURIComponent(doc.reference)}` : `id=${doc.lines?.[0]?.id ?? doc.id}`;
+      window.open(`${window.location.pathname}#/print?type=${type}&${query}`, "_blank");
+    },
     openItemForm: (item) => setDrawer({ type: "itemForm", item }),
     openLotForm: (lot) => setDrawer({ type: "lotForm", lot }),
     openImport: () => setDrawer({ type: "import" }),
@@ -190,8 +209,10 @@ export default function App() {
     openNewCount: () => setDrawer({ type: "newCount" }),
     reload,
     canDelete: auth.isAdmin,
-    dispatch: (m) => finishOrder(m, "dispatch"),
-    cancel: (m) => finishOrder(m, "cancel"),
+    dispatchLines: (lines, doc) => finishLines(lines, doc, "dispatch"),
+    cancelLines: (lines, doc) => finishLines(lines, doc, "cancel"),
+    dispatch: (m) => finishLines([m], null, "dispatch"),
+    cancel: (m) => finishLines([m], null, "cancel"),
     async deleteItem(item) {
       const ok = await confirm({
         title: `Delete ${item.item_code}?`,
@@ -258,6 +279,15 @@ export default function App() {
         key="incoming"
         types={["INCOMING"]}
         columns={["date", "item", "lot", "quantity", "dept", "supplier", "reference", "to", "by"]}
+        renderActions={(m) => (
+          <button
+            className="btn btn-sm btn-secondary"
+            title="Print goods received note"
+            onClick={() => actions.printDocument("grn", { reference: m.reference, lines: [m] })}
+          >
+            <Printer size={14} /> GRN
+          </button>
+        )}
         emptyIcon={PackagePlus}
         emptyTitle="No goods received yet"
         emptyMessage="Record deliveries from suppliers to add stock."
@@ -265,33 +295,7 @@ export default function App() {
         exportName="incoming"
       />
     ),
-    outgoing: (
-      <MovementListPage
-        {...shared}
-        key="outgoing"
-        types={["OUTGOING"]}
-        segments={[
-          { value: "PENDING", label: "Pending", match: (m) => m.status === "PENDING" },
-          { value: "COMPLETED", label: "Dispatched", match: (m) => m.status === "COMPLETED" },
-          { value: "CANCELLED", label: "Cancelled", match: (m) => m.status === "CANCELLED" },
-          { value: "ALL", label: "All", match: () => true },
-        ]}
-        columns={["date", "item", "lot", "quantity", "dept", "customer", "reference", "status"]}
-        renderActions={(m) =>
-          m.status === "PENDING" && (
-            <div className="row-actions">
-              <button className="btn btn-sm btn-success" onClick={() => actions.dispatch(m)}>Dispatch</button>
-              <button className="btn btn-sm btn-secondary" onClick={() => actions.cancel(m)}>Cancel</button>
-            </div>
-          )
-        }
-        emptyIcon={Truck}
-        emptyTitle="No outgoing orders"
-        emptyMessage="Create an order to reserve stock, then dispatch it when it ships."
-        emptyAction={<button className="btn btn-primary" onClick={() => actions.openMovement("outgoing")}><Plus size={16} /> New outgoing</button>}
-        exportName="outgoing"
-      />
-    ),
+    outgoing: <OutgoingPage {...shared} />,
     transfers: (
       <MovementListPage
         {...shared}
@@ -336,6 +340,10 @@ export default function App() {
       />
     ),
   };
+
+  if (route.slug === "print") {
+    return <PrintPage params={route.params} movements={movements} warehouses={warehouses} loading={loading} />;
+  }
 
   return (
     <div className="shell">
@@ -436,6 +444,16 @@ export default function App() {
         </main>
       </div>
 
+      {drawer?.type === "outgoing" && (
+        <OutgoingDrawer
+          key={JSON.stringify(drawer.initial)}
+          stock={stock}
+          warehouses={warehouses}
+          initial={drawer.initial}
+          onClose={closeDrawer}
+          onSaved={reload}
+        />
+      )}
       {drawer?.type === "movement" && (
         <MovementDrawer
           key={`${drawer.kind}-${JSON.stringify(drawer.initial)}`}

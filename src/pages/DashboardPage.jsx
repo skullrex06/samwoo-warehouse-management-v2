@@ -15,6 +15,7 @@ import {
   daysUntil,
   expiryStatus,
   formatNumber,
+  groupDocuments,
   isLowStock,
   realLots,
   warehouseName,
@@ -31,7 +32,7 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
     .filter((lot) => Number(lot.quantity) > 0 && ["soon", "expired"].includes(expiryStatus(lot.expiry_date)))
     .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
   const expiredCount = expiring.filter((lot) => expiryStatus(lot.expiry_date) === "expired").length;
-  const pending = movements.filter((m) => m.movement_type === "OUTGOING" && m.status === "PENDING");
+  const pending = groupDocuments(movements.filter((m) => m.movement_type === "OUTGOING" && m.status === "PENDING"));
   const month = new Date().toISOString().slice(0, 7);
   const incomingMonth = movements.filter(
     (m) => m.movement_type === "INCOMING" && String(m.created_at).startsWith(month)
@@ -118,16 +119,18 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
             <EmptyState icon={CheckCircle2} title="Nothing waiting" message="All outgoing orders have been dispatched." />
           ) : (
             <ul className="list">
-              {pending.slice(0, 5).map((m) => (
-                <li key={m.id}>
+              {pending.slice(0, 5).map((doc) => (
+                <li key={doc.key}>
                   <div className="list-main">
-                    <strong>{m.party}</strong>
+                    <strong>{doc.party}</strong>
                     <span>
-                      {m.item_code} · {formatNumber(m.quantity)} {m.unit}
-                      {m.reference ? ` · ${m.reference}` : ""}
+                      {doc.reference ? `${doc.reference} · ` : ""}
+                      {doc.lines.length === 1
+                        ? `${doc.lines[0].item_code} · ${formatNumber(doc.lines[0].quantity)} ${doc.lines[0].unit}`
+                        : `${doc.lines.length} lines`}
                     </span>
                   </div>
-                  <button className="btn btn-sm btn-success" onClick={() => actions.dispatch(m)}>
+                  <button className="btn btn-sm btn-success" onClick={() => actions.dispatchLines(doc.lines, doc)}>
                     Dispatch
                   </button>
                 </li>

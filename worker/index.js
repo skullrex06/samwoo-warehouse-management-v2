@@ -38,6 +38,7 @@ import {
   createOutgoing,
   dispatchOutgoing,
   cancelOutgoing,
+  finishOutgoingBatch,
   createTransfer,
   createScrap,
 } from "./movements.js";
@@ -108,6 +109,8 @@ const routes = [
   ["POST", /^\/api\/movements\/outgoing$/, "user", ({ env, request, user }) => created(createOutgoing(env, request, user))],
   ["POST", /^\/api\/movements\/transfer$/, "user", ({ env, request, user }) => created(createTransfer(env, request, user))],
   ["POST", /^\/api\/movements\/scrap$/, "user", ({ env, request, user }) => created(createScrap(env, request, user))],
+  ["POST", /^\/api\/movements\/dispatch$/, "user", ({ env, request, user }) => finishOutgoingBatch(env, request, user, "dispatch")],
+  ["POST", /^\/api\/movements\/cancel$/, "user", ({ env, request, user }) => finishOutgoingBatch(env, request, user, "cancel")],
   ["POST", /^\/api\/movements\/(\d+)\/dispatch$/, "user", ({ env, user, params }) => dispatchOutgoing(env, id(params), user)],
   ["POST", /^\/api\/movements\/(\d+)\/cancel$/, "user", ({ env, user, params }) => cancelOutgoing(env, id(params), user)],
 ];
