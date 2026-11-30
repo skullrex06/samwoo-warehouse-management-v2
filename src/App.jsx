@@ -9,6 +9,8 @@ import {
   AlertTriangle,
   Menu,
   RefreshCw,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 
 const API_URL = "https://samwoo-warehouse-api.umayaris06.workers.dev";
@@ -34,6 +36,38 @@ const emptyStockForm = {
   location: "",
 };
 
+const stockColumns = [
+  { key: "item_code", label: "Item Code" },
+  { key: "item_name", label: "Item Name" },
+  { key: "description", label: "Description" },
+  { key: "unit", label: "Unit" },
+  { key: "quantity", label: "Quantity", numeric: true },
+  { key: "reserved_quantity", label: "Reserved", numeric: true },
+  { key: "available", label: "Available", numeric: true },
+  { key: "min_stock", label: "Min Stock", numeric: true },
+  { key: "location", label: "Location" },
+];
+
+function isLowStock(item) {
+  const minStock = Number(item.min_stock);
+  return minStock > 0 && Number(item.quantity) <= minStock;
+}
+
+function stockCellValue(item, key) {
+  if (key === "available") {
+    return Number(item.quantity || 0) - Number(item.reserved_quantity || 0);
+  }
+  return item[key];
+}
+
+function stockToForm(item) {
+  const form = {};
+  for (const key of Object.keys(emptyStockForm)) {
+    form[key] = item[key] == null ? "" : String(item[key]);
+  }
+  return form;
+}
+
 export default function App() {
   const [activePage, setActivePage] = useState("Dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -46,6 +80,8 @@ export default function App() {
   const [savingStock, setSavingStock] = useState(false);
   const [addStockError, setAddStockError] = useState("");
   const [stockForm, setStockForm] = useState(emptyStockForm);
+  const [editingId, setEditingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
 
   async function loadStock() {
     setLoadingStock(true);
@@ -78,7 +114,56 @@ export default function App() {
     }));
   }
 
-  async function addStock(event) {
+  function openAddStock() {
+    setEditingId(null);
+    setStockForm(emptyStockForm);
+    setAddStockError("");
+    setShowAddStock(true);
+  }
+
+  function openEditStock(item) {
+    setEditingId(item.id);
+    setStockForm(stockToForm(item));
+    setAddStockError("");
+    setShowAddStock(true);
+  }
+
+  function closeStockForm() {
+    setShowAddStock(false);
+    setEditingId(null);
+    setStockForm(emptyStockForm);
+    setAddStockError("");
+  }
+
+  async function deleteStock(item) {
+    const confirmed = window.confirm(
+      `Padam stok ${item.item_code} (${item.item_name})? Tindakan ini tidak boleh dibatalkan.`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(item.id);
+    setStockError("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/stock/${item.id}`, {
+        method: "DELETE",
+      });
+      const result = await response.json();
+
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || "Gagal memadam stok.");
+      }
+
+      if (editingId === item.id) closeStockForm();
+      await loadStock();
+    } catch (error) {
+      setStockError(error.message || "Tidak dapat memadam stok.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function saveStock(event) {
     event.preventDefault();
     setSavingStock(true);
     setAddStockError("");
@@ -116,13 +201,17 @@ export default function App() {
     }
 
     try {
-      const response = await fetch(`${API_URL}/api/stock`, {
-        method: "POST",
+      const isEditing = editingId != null;
+      const response = await fetch(
+        isEditing ? `${API_URL}/api/stock/${editingId}` : `${API_URL}/api/stock`,
+        {
+        method: isEditing ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify(payload),
-      });
+        }
+      );
 
       const result = await response.json();
 
@@ -130,8 +219,7 @@ export default function App() {
         throw new Error(result.error || "Gagal menyimpan stok.");
       }
 
-      setStockForm(emptyStockForm);
-      setShowAddStock(false);
+      closeStockForm();
       await loadStock();
     } catch (error) {
       setAddStockError(error.message || "Tidak dapat menyimpan stok.");
@@ -144,10 +232,7 @@ export default function App() {
     loadStock();
   }, []);
 
-  const lowStockItems = stock.filter((item) => {
-    const minStock = Number(item.min_stock);
-    return minStock > 0 && Number(item.quantity) <= minStock;
-  });
+  const lowStockItems = stock.filter(isLowStock);
 
   return (
     <div className="app-shell">
@@ -258,10 +343,7 @@ export default function App() {
                 <div className="stock-actions">
                   <button
                     className="refresh-button"
-                    onClick={() => {
-                      setShowAddStock((current) => !current);
-                      setAddStockError("");
-                    }}
+                    onClick={showAddStock ? closeStockForm : openAddStock}
                   >
                     {showAddStock ? "Cancel" : "Add Stock"}
                   </button>
@@ -278,7 +360,13 @@ export default function App() {
               </div>
 
               {showAddStock && (
-                <form className="stock-form" onSubmit={addStock}>
+                <form className="stock-form" onSubmit={saveStock}>
+                  <h3 className="form-title">
+                    {editingId != null
+                      ? `Edit Stock: ${stockForm.item_code}`
+                      : "Add New Stock"}
+                  </h3>
+
                   <label>
                     Item Code *
                     <input
@@ -375,7 +463,11 @@ export default function App() {
                     className="refresh-button"
                     disabled={savingStock}
                   >
-                    {savingStock ? "Saving…" : "Save Stock"}
+                    {savingStock
+                      ? "Saving…"
+                      : editingId != null
+                        ? "Update Stock"
+                        : "Save Stock"}
                   </button>
                 </form>
               )}
@@ -395,24 +487,59 @@ export default function App() {
                   <table className="data-table">
                     <thead>
                       <tr>
-                        {Object.keys(stock[0]).map((column) => (
-                          <th key={column}>
-                            {column.replaceAll("_", " ")}
+                        {stockColumns.map((column) => (
+                          <th
+                            key={column.key}
+                            className={column.numeric ? "numeric" : ""}
+                          >
+                            {column.label}
                           </th>
                         ))}
+                        <th className="actions-col">Actions</th>
                       </tr>
                     </thead>
 
                     <tbody>
                       {stock.map((item, index) => (
-                        <tr key={item.id ?? index}>
-                          {Object.keys(stock[0]).map((column) => (
-                            <td key={column}>
-                              {item[column] == null
-                                ? "—"
-                                : String(item[column])}
-                            </td>
-                          ))}
+                        <tr
+                          key={item.id ?? index}
+                          className={isLowStock(item) ? "low-stock-row" : ""}
+                        >
+                          {stockColumns.map((column) => {
+                            const value = stockCellValue(item, column.key);
+                            return (
+                              <td
+                                key={column.key}
+                                className={column.numeric ? "numeric" : ""}
+                              >
+                                {value == null || value === "" ? "—" : String(value)}
+                                {column.key === "quantity" && isLowStock(item) && (
+                                  <span className="low-badge">Low</span>
+                                )}
+                              </td>
+                            );
+                          })}
+                          <td className="actions-col">
+                            <div className="row-actions">
+                              <button
+                                className="icon-button"
+                                onClick={() => openEditStock(item)}
+                                aria-label={`Edit ${item.item_code}`}
+                                title="Edit"
+                              >
+                                <Pencil size={15} />
+                              </button>
+                              <button
+                                className="icon-button danger"
+                                onClick={() => deleteStock(item)}
+                                disabled={deletingId === item.id}
+                                aria-label={`Delete ${item.item_code}`}
+                                title="Delete"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
