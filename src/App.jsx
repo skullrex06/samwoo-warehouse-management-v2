@@ -104,11 +104,12 @@ export default function App() {
       !Number.isFinite(payload.reserved_quantity) ||
       payload.reserved_quantity < 0 ||
       !Number.isFinite(payload.min_stock) ||
-      payload.min_stock < 0;
+      payload.min_stock < 0 ||
+      payload.reserved_quantity > payload.quantity;
 
     if (invalid) {
       setAddStockError(
-        "Semak medan wajib dan pastikan kuantiti ialah nombor 0 atau lebih."
+        "Semak medan wajib, pastikan kuantiti ialah nombor 0 atau lebih, dan reserved tidak melebihi quantity."
       );
       setSavingStock(false);
       return;
@@ -142,6 +143,11 @@ export default function App() {
   useEffect(() => {
     loadStock();
   }, []);
+
+  const lowStockItems = stock.filter((item) => {
+    const minStock = Number(item.min_stock);
+    return minStock > 0 && Number(item.quantity) <= minStock;
+  });
 
   return (
     <div className="app-shell">
@@ -199,7 +205,9 @@ export default function App() {
                   <h2>Warehouse Overview</h2>
                   <p>Monitor stock and warehouse activity.</p>
                 </div>
-                <span className="status-pill">API connected</span>
+                <span className="status-pill">
+                  {stockError ? "API error" : loadingStock ? "Connecting…" : "API connected"}
+                </span>
               </div>
 
               <div className="stats-grid">
@@ -223,8 +231,8 @@ export default function App() {
 
                 <article className="stat-card">
                   <span>Low Stock Items</span>
-                  <strong>—</strong>
-                  <small>Low-stock rule not configured yet</small>
+                  <strong>{loadingStock ? "…" : lowStockItems.length}</strong>
+                  <small>Quantity at or below minimum stock</small>
                 </article>
               </div>
 
