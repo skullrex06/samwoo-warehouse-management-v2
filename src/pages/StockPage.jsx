@@ -170,8 +170,8 @@ export default function StockPage({ stock, loading, filter, setFilter, actions }
                               { label: "Transfer location", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", item.id) },
                               { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", item.id) },
                               { label: "Edit item", icon: Pencil, onSelect: () => actions.openStockForm(item) },
-                              { label: "Delete item", icon: Trash2, danger: true, onSelect: () => actions.deleteStock(item) },
-                            ]}
+                              actions.canDelete && { label: "Delete item", icon: Trash2, danger: true, onSelect: () => actions.deleteStock(item) },
+                            ].filter(Boolean)}
                           />
                         </div>
                       </td>

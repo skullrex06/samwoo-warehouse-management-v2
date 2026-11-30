@@ -71,6 +71,21 @@ const allColumns = {
       return parts.length ? parts.join(" · ") : <span className="muted">—</span>;
     },
   },
+  by: {
+    label: "By",
+    render: (m) => {
+      if (!m.created_by) return <span className="muted">—</span>;
+      if (m.completed_by && m.completed_by !== m.created_by) {
+        return (
+          <span className="cell-by">
+            {m.created_by}
+            <small>{m.status === "CANCELLED" ? "Cancelled" : "Dispatched"} by {m.completed_by}</small>
+          </span>
+        );
+      }
+      return m.created_by;
+    },
+  },
   status: { label: "Status", render: (m) => <StatusBadge movement={m} /> },
 };
 

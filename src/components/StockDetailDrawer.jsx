@@ -87,6 +87,7 @@ export default function StockDetailDrawer({ item, movements, onClose, onAction, 
                     m.reference,
                     m.reason,
                     m.notes,
+                    m.created_by ? `by ${m.created_by}` : null,
                   ]
                     .filter(Boolean)
                     .map((part) => ` · ${part}`)
@@ -102,9 +103,11 @@ export default function StockDetailDrawer({ item, movements, onClose, onAction, 
         <button className="btn btn-secondary" onClick={() => onEdit(item)}>
           <Pencil size={15} /> Edit item
         </button>
-        <button className="btn btn-ghost-danger" onClick={() => onDelete(item)}>
-          <Trash2 size={15} /> Delete
-        </button>
+        {onDelete && (
+          <button className="btn btn-ghost-danger" onClick={() => onDelete(item)}>
+            <Trash2 size={15} /> Delete
+          </button>
+        )}
       </div>
     </Drawer>
   );
