@@ -120,14 +120,16 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
               onChange={setDepartment}
               allowAll
             />
-            <button className="btn btn-secondary" onClick={() => downloadCsv("stock", csvColumns, rows)} disabled={rows.length === 0}>
-              <Download size={15} /> Export CSV
-            </button>
-            {actions.canDelete && (
-              <button className="btn btn-secondary" onClick={() => actions.openImport()}>
-                <Upload size={15} /> Import
+            <div className="toolbar-end">
+              <button className="btn btn-secondary" onClick={() => downloadCsv("stock", csvColumns, rows)} disabled={rows.length === 0}>
+                <Download size={15} /> Export CSV
               </button>
-            )}
+              {actions.canDelete && (
+                <button className="btn btn-secondary" onClick={() => actions.openImport()}>
+                  <Upload size={15} /> Import
+                </button>
+              )}
+            </div>
           </Toolbar>
           <div className="toolbar-row">
             <Segmented

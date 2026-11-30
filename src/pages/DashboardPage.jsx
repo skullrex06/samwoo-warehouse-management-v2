@@ -59,9 +59,9 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
         <StatCard
           icon={PackagePlus}
           tone="green"
-          label="Received this month"
+          label="Received"
           value={show(incomingMonth.length)}
-          hint="Incoming records"
+          hint="Incoming records this month"
           onClick={() => actions.navigate("incoming")}
         />
         <StatCard

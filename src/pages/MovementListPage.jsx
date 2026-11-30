@@ -82,13 +82,15 @@ export default function MovementListPage({
               />
             )}
             {exportName && (
-              <button
-                className="btn btn-secondary"
-                onClick={() => downloadCsv(exportName, csvColumnsFor(warehouses), rows)}
-                disabled={rows.length === 0}
-              >
-                <Download size={15} /> Export CSV
-              </button>
+              <div className="toolbar-end">
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => downloadCsv(exportName, csvColumnsFor(warehouses), rows)}
+                  disabled={rows.length === 0}
+                >
+                  <Download size={15} /> Export CSV
+                </button>
+              </div>
             )}
           </Toolbar>
         </div>
