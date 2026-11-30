@@ -1,100 +1,12 @@
-// Stock movements: incoming, outgoing (pending -> dispatched / cancelled),
-// transfers, scrap & defect, and stock adjustments.
-//
-// Every change to stock quantity is recorded in stock_movements so the
-// Movement History page shows a complete audit trail.
+// Stock movements on stock lots: incoming, outgoing (pending -> dispatched /
+// cancelled), transfers between departments/locations, scrap & defect, and
+// adjustments. Every change is recorded in stock_movements.
 
-export const MOVEMENT_TYPES = [
-  "INCOMING",
-  "OUTGOING",
-  "TRANSFER",
-  "SCRAP",
-  "DEFECT",
-  "ADJUSTMENT",
-];
+import { HttpError, dateOrNull, getLot, readJson, requireWarehouse, text } from "./db.js";
 
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS stock (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_code TEXT NOT NULL UNIQUE,
-    item_name TEXT NOT NULL,
-    description TEXT,
-    unit TEXT NOT NULL,
-    quantity REAL NOT NULL DEFAULT 0 CHECK (quantity >= 0),
-    reserved_quantity REAL NOT NULL DEFAULT 0 CHECK (reserved_quantity >= 0),
-    min_stock REAL NOT NULL DEFAULT 0 CHECK (min_stock >= 0),
-    location TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-  )`,
-  `CREATE TABLE IF NOT EXISTS stock_movements (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    movement_type TEXT NOT NULL CHECK (movement_type IN ('INCOMING','OUTGOING','TRANSFER','SCRAP','DEFECT','ADJUSTMENT')),
-    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('PENDING','COMPLETED','CANCELLED')),
-    stock_id INTEGER,
-    item_code TEXT NOT NULL,
-    item_name TEXT NOT NULL,
-    unit TEXT,
-    quantity REAL NOT NULL CHECK (quantity >= 0),
-    quantity_change REAL NOT NULL DEFAULT 0,
-    from_location TEXT,
-    to_location TEXT,
-    reference TEXT,
-    party TEXT,
-    reason TEXT,
-    notes TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    completed_at TEXT,
-    request_id TEXT,
-    created_by TEXT,
-    completed_by TEXT
-  )`,
-  "CREATE INDEX IF NOT EXISTS idx_movements_type ON stock_movements (movement_type, status)",
-  "CREATE INDEX IF NOT EXISTS idx_movements_stock ON stock_movements (stock_id)",
-  "CREATE INDEX IF NOT EXISTS idx_movements_created ON stock_movements (created_at)",
-  "CREATE INDEX IF NOT EXISTS idx_movements_request ON stock_movements (request_id)",
-];
+export { HttpError };
 
-let schemaReady = null;
-
-// Columns added after stock_movements was first deployed.
-const LATER_COLUMNS = ["created_by TEXT", "completed_by TEXT"];
-
-async function migrate(env, extraSchema) {
-  await env.DB.batch([...SCHEMA, ...extraSchema].map((sql) => env.DB.prepare(sql)));
-  const { results } = await env.DB.prepare("PRAGMA table_info(stock_movements)").all();
-  const existing = new Set(results.map((row) => row.name));
-  for (const column of LATER_COLUMNS) {
-    if (!existing.has(column.split(" ")[0])) {
-      await env.DB.prepare(`ALTER TABLE stock_movements ADD COLUMN ${column}`).run();
-    }
-  }
-}
-
-// Workers Builds deploys code but does not apply D1 migrations, so make sure
-// the tables exist once per isolate. Every statement is idempotent.
-export function ensureSchema(env, extraSchema = []) {
-  if (!schemaReady) {
-    schemaReady = migrate(env, extraSchema).catch((error) => {
-      schemaReady = null;
-      throw error;
-    });
-  }
-  return schemaReady;
-}
-
-export class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function text(value) {
-  if (value == null) return null;
-  const result = String(value).trim();
-  return result === "" ? null : result;
-}
+export const MOVEMENT_TYPES = ["INCOMING", "OUTGOING", "TRANSFER", "SCRAP", "DEFECT", "ADJUSTMENT"];
 
 function positiveQuantity(value) {
   const number = Number(value);
@@ -104,39 +16,14 @@ function positiveQuantity(value) {
   return number;
 }
 
-function stockId(value) {
+function positiveId(value, message) {
   const id = Number(value);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new HttpError(400, "Sila pilih item stok.");
-  }
+  if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, message);
   return id;
 }
 
-async function readJson(request) {
-  try {
-    return (await request.json()) ?? {};
-  } catch {
-    throw new HttpError(400, "Body mesti JSON yang sah.");
-  }
-}
-
-async function getStock(env, id) {
-  const item = await env.DB.prepare("SELECT * FROM stock WHERE id = ?").bind(id).first();
-  if (!item) throw new HttpError(404, "Rekod stok tidak dijumpai.");
-  return item;
-}
-
-async function getMovement(env, id) {
-  const movement = await env.DB
-    .prepare("SELECT * FROM stock_movements WHERE id = ?")
-    .bind(id)
-    .first();
-  if (!movement) throw new HttpError(404, "Rekod pergerakan tidak dijumpai.");
-  return movement;
-}
-
-// Inserts a movement row copying item details from the stock row. The row is
-// only inserted when the stock row matches `condition`.
+// Inserts a movement row, copying item and lot details from the given lot.
+// The row is only inserted when the lot matches `condition`.
 function insertMovement(env, fields, condition = "", conditionParams = [], requestId = null) {
   const status = fields.status ?? "COMPLETED";
   return env.DB
@@ -145,13 +32,15 @@ function insertMovement(env, fields, condition = "", conditionParams = [], reque
         (movement_type, status, stock_id, item_code, item_name, unit,
          quantity, quantity_change, from_location, to_location,
          reference, party, reason, notes, completed_at, request_id,
-         created_by, completed_by)
-       SELECT ?, ?, id, item_code, item_name, unit,
+         created_by, completed_by, warehouse, to_warehouse, to_stock_id, lot_no, expiry_date)
+       SELECT ?, ?, l.id, i.item_code, i.item_name, i.unit,
          ?, ?, ?, ?, ?, ?, ?, ?,
          CASE WHEN ? = 'COMPLETED' THEN datetime('now') ELSE NULL END, ?,
-         ?, CASE WHEN ? = 'COMPLETED' THEN ? ELSE NULL END
-       FROM stock
-       WHERE id = ?${condition ? ` AND (${condition})` : ""}
+         ?, CASE WHEN ? = 'COMPLETED' THEN ? ELSE NULL END,
+         l.warehouse, ?, ?, NULLIF(l.lot_no, ''), l.expiry_date
+       FROM stock_lots l
+       JOIN items i ON i.id = l.item_id
+       WHERE l.id = ?${condition ? ` AND (${condition})` : ""}
        RETURNING *`
     )
     .bind(
@@ -170,49 +59,58 @@ function insertMovement(env, fields, condition = "", conditionParams = [], reque
       fields.created_by ?? null,
       status,
       fields.created_by ?? null,
+      fields.to_warehouse ?? null,
+      fields.to_stock_id ?? null,
       fields.stock_id,
       ...conditionParams
     );
 }
 
-// Atomically records a movement and applies its effect on the stock row.
-// The movement is inserted only if the stock row passes `condition`; the stock
+// Atomically records a movement and applies its effect on stock lots.
+// The movement is inserted only if the lot passes `condition`; each stock
 // UPDATE only runs if that movement row exists (matched by a one-off token).
-// D1 runs a batch as one transaction, so the two always succeed or fail together.
-async function applyMovement(env, fields, condition, conditionParams, setClause, setParams, failure) {
+// D1 runs a batch as one transaction, so they succeed or fail together.
+async function applyMovement(env, { fields, condition = "", conditionParams = [], updates, failure }) {
   const requestId = crypto.randomUUID();
-  const [insertResult] = await env.DB.batch([
-    insertMovement(env, fields, condition, conditionParams, requestId),
+  const guarded = updates.map(({ lotId, set, params }) =>
     env.DB
       .prepare(
-        `UPDATE stock SET ${setClause}
+        `UPDATE stock_lots SET ${set}, updated_at = datetime('now')
          WHERE id = ? AND EXISTS (SELECT 1 FROM stock_movements WHERE request_id = ?)`
       )
-      .bind(...setParams, fields.stock_id, requestId),
+      .bind(...params, lotId, requestId)
+  );
+  const [insertResult] = await env.DB.batch([
+    insertMovement(env, fields, condition, conditionParams, requestId),
+    ...guarded,
   ]);
   const movement = insertResult.results?.[0];
   if (!movement) throw failure;
   return movement;
 }
 
-export async function logAdjustment(env, stockIdValue, change, notes, actor) {
+export async function logAdjustment(env, lotId, change, notes, actor) {
   if (!change) return;
   await insertMovement(env, {
     created_by: actor ?? null,
     movement_type: "ADJUSTMENT",
-    stock_id: stockIdValue,
+    stock_id: lotId,
     quantity: Math.abs(change),
     quantity_change: change,
     notes,
   }).all();
 }
 
-export async function hasPendingOutgoing(env, id) {
+export async function hasPendingOutgoing(env, lotIds) {
+  const ids = Array.isArray(lotIds) ? lotIds : [lotIds];
+  if (!ids.length) return false;
   const row = await env.DB
     .prepare(
-      "SELECT COUNT(*) AS count FROM stock_movements WHERE stock_id = ? AND movement_type = 'OUTGOING' AND status = 'PENDING'"
+      `SELECT COUNT(*) AS count FROM stock_movements
+       WHERE movement_type = 'OUTGOING' AND status = 'PENDING'
+         AND stock_id IN (SELECT value FROM json_each(?))`
     )
-    .bind(id)
+    .bind(JSON.stringify(ids))
     .first();
   return Number(row?.count) > 0;
 }
@@ -236,13 +134,7 @@ export async function listMovements(env, url) {
     params.push(status);
   }
 
-  const stock = Number(url.searchParams.get("stock_id"));
-  if (Number.isInteger(stock) && stock > 0) {
-    conditions.push("stock_id = ?");
-    params.push(stock);
-  }
-
-  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 300, 1), 1000);
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 300, 1), 2000);
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
   const { results } = await env.DB
@@ -252,70 +144,101 @@ export async function listMovements(env, url) {
   return results;
 }
 
+// Receives stock into (item, department, lot), creating the lot if needed.
 export async function createIncoming(env, request, user) {
   const body = await readJson(request);
-  const id = stockId(body.stock_id);
+  const itemId = positiveId(body.item_id, "Sila pilih item.");
   const quantity = positiveQuantity(body.quantity);
-  const item = await getStock(env, id);
+  const warehouse = await requireWarehouse(env, body.warehouse);
+  const lotNo = text(body.lot_no) ?? "";
+  if (lotNo.length > 60) throw new HttpError(400, "No. lot terlalu panjang.");
+  const expiry = dateOrNull(body.expiry_date);
+  const location = text(body.location);
 
-  return applyMovement(
-    env,
-    {
+  const item = await env.DB.prepare("SELECT id FROM items WHERE id = ?").bind(itemId).first();
+  if (!item) throw new HttpError(404, "Item tidak dijumpai.");
+
+  const existing = await env.DB
+    .prepare("SELECT * FROM stock_lots WHERE item_id = ? AND warehouse = ? AND lot_no = ?")
+    .bind(itemId, warehouse, lotNo)
+    .first();
+  if (existing?.expiry_date && expiry && existing.expiry_date !== expiry) {
+    throw new HttpError(
+      409,
+      `Lot ${lotNo || "(tiada lot)"} sudah wujud dengan tarikh luput ${existing.expiry_date}. Guna no. lot lain atau tarikh yang sama.`
+    );
+  }
+
+  let lotId = existing?.id;
+  if (!lotId) {
+    const created = await env.DB
+      .prepare(
+        `INSERT INTO stock_lots (item_id, warehouse, lot_no, expiry_date, location)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (item_id, warehouse, lot_no) DO UPDATE SET updated_at = updated_at
+         RETURNING id`
+      )
+      .bind(itemId, warehouse, lotNo, expiry, location)
+      .first();
+    lotId = created.id;
+  }
+
+  return applyMovement(env, {
+    fields: {
       created_by: user?.name,
       movement_type: "INCOMING",
-      stock_id: id,
+      stock_id: lotId,
       quantity,
       quantity_change: quantity,
-      to_location: item.location,
+      to_location: location ?? existing?.location ?? null,
       party: text(body.party),
       reference: text(body.reference),
       notes: text(body.notes),
     },
-    "",
-    [],
-    "quantity = quantity + ?",
-    [quantity],
-    new HttpError(404, "Rekod stok tidak dijumpai.")
-  );
+    updates: [
+      {
+        lotId,
+        set: "quantity = quantity + ?, expiry_date = COALESCE(expiry_date, ?), location = COALESCE(location, ?)",
+        params: [quantity, expiry, location],
+      },
+    ],
+    failure: new HttpError(404, "Rekod stok tidak dijumpai."),
+  });
 }
 
 export async function createOutgoing(env, request, user) {
   const body = await readJson(request);
-  const id = stockId(body.stock_id);
+  const id = positiveId(body.stock_id, "Sila pilih lot stok.");
   const quantity = positiveQuantity(body.quantity);
   const party = text(body.party);
   if (!party) throw new HttpError(400, "Sila isi pelanggan / destinasi.");
 
-  const item = await getStock(env, id);
-  const available = Number(item.quantity) - Number(item.reserved_quantity);
+  const lot = await getLot(env, id);
+  const available = Number(lot.quantity) - Number(lot.reserved_quantity);
 
   // Reserve now; quantity is deducted when the order is dispatched.
-  return applyMovement(
-    env,
-    {
+  return applyMovement(env, {
+    fields: {
       created_by: user?.name,
       movement_type: "OUTGOING",
       status: "PENDING",
       stock_id: id,
       quantity,
-      from_location: item.location,
+      from_location: lot.location,
       party,
       reference: text(body.reference),
       notes: text(body.notes),
     },
-    "quantity - reserved_quantity >= ?",
-    [quantity],
-    "reserved_quantity = reserved_quantity + ?",
-    [quantity],
-    new HttpError(
-      409,
-      `Stok tidak mencukupi. Tersedia: ${available} ${item.unit}.`
-    )
-  );
+    condition: "l.quantity - l.reserved_quantity >= ?",
+    conditionParams: [quantity],
+    updates: [{ lotId: id, set: "reserved_quantity = reserved_quantity + ?", params: [quantity] }],
+    failure: new HttpError(409, `Stok tidak mencukupi. Tersedia: ${available} ${lot.unit}.`),
+  });
 }
 
 async function finishOutgoing(env, id, nextStatus, user) {
-  const movement = await getMovement(env, id);
+  const movement = await env.DB.prepare("SELECT * FROM stock_movements WHERE id = ?").bind(id).first();
+  if (!movement) throw new HttpError(404, "Rekod pergerakan tidak dijumpai.");
   if (movement.movement_type !== "OUTGOING" || movement.status !== "PENDING") {
     throw new HttpError(409, "Hanya pesanan keluar yang masih pending boleh dikemas kini.");
   }
@@ -328,21 +251,19 @@ async function finishOutgoing(env, id, nextStatus, user) {
     env.DB
       .prepare(
         `UPDATE stock_movements SET
-           status = ?,
-           quantity_change = ?,
-           completed_at = datetime('now'),
-           completed_by = ?,
-           request_id = ?
+           status = ?, quantity_change = ?, completed_at = datetime('now'),
+           completed_by = ?, request_id = ?
          WHERE id = ? AND status = 'PENDING'
-           AND EXISTS (SELECT 1 FROM stock WHERE id = ? AND quantity >= ?)
+           AND EXISTS (SELECT 1 FROM stock_lots WHERE id = ? AND quantity >= ?)
          RETURNING *`
       )
       .bind(nextStatus, dispatch ? -q : 0, user?.name ?? null, requestId, id, movement.stock_id, dispatch ? q : 0),
     env.DB
       .prepare(
-        `UPDATE stock SET
+        `UPDATE stock_lots SET
            quantity = quantity - ?,
-           reserved_quantity = MAX(reserved_quantity - ?, 0)
+           reserved_quantity = MAX(reserved_quantity - ?, 0),
+           updated_at = datetime('now')
          WHERE id = ? AND EXISTS (SELECT 1 FROM stock_movements WHERE request_id = ?)`
       )
       .bind(dispatch ? q : 0, q, movement.stock_id, requestId),
@@ -363,40 +284,76 @@ export function cancelOutgoing(env, id, user) {
   return finishOutgoing(env, id, "CANCELLED", user);
 }
 
+// Same department: moves the whole lot to a new location.
+// Another department: moves `quantity` of the lot into the same lot number
+// there, creating that lot if needed.
 export async function createTransfer(env, request, user) {
   const body = await readJson(request);
-  const id = stockId(body.stock_id);
+  const id = positiveId(body.stock_id, "Sila pilih lot stok.");
+  const lot = await getLot(env, id);
+  const toWarehouse = body.to_warehouse ? await requireWarehouse(env, body.to_warehouse) : lot.warehouse;
   const toLocation = text(body.to_location);
-  if (!toLocation) throw new HttpError(400, "Sila isi lokasi baharu.");
+  const common = {
+    created_by: user?.name,
+    movement_type: "TRANSFER",
+    stock_id: id,
+    from_location: lot.location,
+    to_location: toLocation,
+    to_warehouse: toWarehouse,
+    reference: text(body.reference),
+    notes: text(body.notes),
+  };
 
-  const item = await getStock(env, id);
-  if ((item.location ?? "") === toLocation) {
-    throw new HttpError(400, "Lokasi baharu sama dengan lokasi semasa.");
+  if (toWarehouse === lot.warehouse) {
+    if (!toLocation) throw new HttpError(400, "Sila isi lokasi baharu.");
+    if ((lot.location ?? "") === toLocation) {
+      throw new HttpError(400, "Lokasi baharu sama dengan lokasi semasa.");
+    }
+    return applyMovement(env, {
+      fields: { ...common, quantity: Number(lot.quantity), to_stock_id: id },
+      condition: "IFNULL(l.location, '') = ?",
+      conditionParams: [lot.location ?? ""],
+      updates: [{ lotId: id, set: "location = ?", params: [toLocation] }],
+      failure: new HttpError(409, "Lokasi lot telah berubah. Muat semula dan cuba lagi."),
+    });
   }
 
-  return applyMovement(
-    env,
-    {
-      created_by: user?.name,
-      movement_type: "TRANSFER",
-      stock_id: id,
-      quantity: Number(item.quantity),
-      from_location: item.location,
-      to_location: toLocation,
-      reference: text(body.reference),
-      notes: text(body.notes),
-    },
-    "IFNULL(location, '') = ?",
-    [item.location ?? ""],
-    "location = ?",
-    [toLocation],
-    new HttpError(409, "Lokasi item telah berubah. Muat semula dan cuba lagi.")
-  );
+  const quantity = positiveQuantity(body.quantity);
+  const available = Number(lot.quantity) - Number(lot.reserved_quantity);
+  if (quantity > available) {
+    throw new HttpError(409, `Kuantiti melebihi stok tersedia (${available} ${lot.unit}).`);
+  }
+
+  // Create the destination lot up front so its id can be referenced.
+  const dest = await env.DB
+    .prepare(
+      `INSERT INTO stock_lots (item_id, warehouse, lot_no, expiry_date, location)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (item_id, warehouse, lot_no) DO UPDATE SET updated_at = updated_at
+       RETURNING id, location`
+    )
+    .bind(lot.item_id, toWarehouse, lot.lot_no, lot.expiry_date, toLocation)
+    .first();
+
+  return applyMovement(env, {
+    fields: { ...common, quantity, to_stock_id: dest.id, to_location: toLocation ?? dest.location },
+    condition: "l.quantity - l.reserved_quantity >= ?",
+    conditionParams: [quantity],
+    updates: [
+      { lotId: id, set: "quantity = quantity - ?", params: [quantity] },
+      {
+        lotId: dest.id,
+        set: "quantity = quantity + ?, location = COALESCE(?, location), expiry_date = COALESCE(expiry_date, ?)",
+        params: [quantity, toLocation, lot.expiry_date],
+      },
+    ],
+    failure: new HttpError(409, `Kuantiti melebihi stok tersedia (${available} ${lot.unit}).`),
+  });
 }
 
 export async function createScrap(env, request, user) {
   const body = await readJson(request);
-  const id = stockId(body.stock_id);
+  const id = positiveId(body.stock_id, "Sila pilih lot stok.");
   const quantity = positiveQuantity(body.quantity);
   const type = String(body.type || "").toUpperCase();
   if (type !== "SCRAP" && type !== "DEFECT") {
@@ -405,29 +362,24 @@ export async function createScrap(env, request, user) {
   const reason = text(body.reason);
   if (!reason) throw new HttpError(400, "Sila nyatakan sebab.");
 
-  const item = await getStock(env, id);
-  const available = Number(item.quantity) - Number(item.reserved_quantity);
+  const lot = await getLot(env, id);
+  const available = Number(lot.quantity) - Number(lot.reserved_quantity);
 
-  return applyMovement(
-    env,
-    {
+  return applyMovement(env, {
+    fields: {
       created_by: user?.name,
       movement_type: type,
       stock_id: id,
       quantity,
       quantity_change: -quantity,
-      from_location: item.location,
+      from_location: lot.location,
       reason,
       reference: text(body.reference),
       notes: text(body.notes),
     },
-    "quantity - reserved_quantity >= ?",
-    [quantity],
-    "quantity = quantity - ?",
-    [quantity],
-    new HttpError(
-      409,
-      `Kuantiti melebihi stok tersedia (${available} ${item.unit}).`
-    )
-  );
+    condition: "l.quantity - l.reserved_quantity >= ?",
+    conditionParams: [quantity],
+    updates: [{ lotId: id, set: "quantity = quantity - ?", params: [quantity] }],
+    failure: new HttpError(409, `Kuantiti melebihi stok tersedia (${available} ${lot.unit}).`),
+  });
 }

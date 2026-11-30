@@ -1,4 +1,4 @@
-import { formatDateTime, formatNumber, movementTypeLabels, statusLabels } from "../format.js";
+import { formatDate, formatDateTime, formatNumber, movementTypeLabels, statusLabels, warehouseName } from "../format.js";
 
 export function TypeBadge({ type }) {
   return (
@@ -16,7 +16,33 @@ export function StatusBadge({ movement }) {
   return <span className={`badge status-${movement.status.toLowerCase()}`}>{label}</span>;
 }
 
-const allColumns = {
+const columnsFor = (warehouses) => ({
+  lot: {
+    label: "Lot / Expiry",
+    render: (m) =>
+      m.lot_no || m.expiry_date ? (
+        <div className="cell-item">
+          <strong>{m.lot_no ?? "—"}</strong>
+          <span>{m.expiry_date ? `Exp ${formatDate(m.expiry_date)}` : "No expiry"}</span>
+        </div>
+      ) : (
+        <span className="muted">—</span>
+      ),
+  },
+  dept: { label: "Department", render: (m) => warehouseName(m.warehouse, warehouses) },
+  deptMove: {
+    label: "From → To",
+    wrap: true,
+    render: (m) => (
+      <span>
+        {warehouseName(m.warehouse, warehouses)}
+        {m.from_location ? ` · ${m.from_location}` : ""}
+        <span className="muted"> → </span>
+        {warehouseName(m.to_warehouse ?? m.warehouse, warehouses)}
+        {m.to_location ? ` · ${m.to_location}` : ""}
+      </span>
+    ),
+  },
   date: { label: "Date", render: (m) => <span className="muted nowrap">{formatDateTime(m.created_at)}</span> },
   type: { label: "Type", render: (m) => <TypeBadge type={m.movement_type} /> },
   item: {
@@ -63,7 +89,9 @@ const allColumns = {
     wrap: true,
     render: (m) => {
       const parts = [
-        m.movement_type === "TRANSFER" ? `${m.from_location ?? "—"} → ${m.to_location ?? "—"}` : null,
+        m.movement_type === "TRANSFER"
+          ? `${warehouseName(m.warehouse, warehouses)} ${m.from_location ?? ""} → ${warehouseName(m.to_warehouse ?? m.warehouse, warehouses)} ${m.to_location ?? ""}`.replace(/\s+/g, " ")
+          : null,
         m.party,
         m.reason,
         m.notes,
@@ -87,11 +115,12 @@ const allColumns = {
     },
   },
   status: { label: "Status", render: (m) => <StatusBadge movement={m} /> },
-};
+});
 
 // Data table for movement records. Collapses into cards on small screens.
-export default function MovementTable({ movements, columns, renderActions, empty }) {
+export default function MovementTable({ movements, columns, renderActions, empty, warehouses = [] }) {
   if (movements.length === 0) return empty ?? null;
+  const allColumns = columnsFor(warehouses);
 
   return (
     <div className="table-wrap">

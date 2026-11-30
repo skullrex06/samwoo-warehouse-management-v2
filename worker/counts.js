@@ -1,13 +1,14 @@
 // Stock counts (stock-take): snapshot a set of items, record counted
 // quantities, then post the differences as stock adjustments.
 
-import { HttpError } from "./movements.js";
+import { HttpError, readJson, requireWarehouse, text } from "./db.js";
 
 export const COUNT_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS stock_counts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     location_filter TEXT,
+    warehouse TEXT,
     status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','POSTED','CANCELLED')),
     notes TEXT,
     created_by TEXT,
@@ -26,14 +27,6 @@ export const COUNT_SCHEMA = [
     PRIMARY KEY (count_id, stock_id)
   )`,
 ];
-
-async function readJson(request) {
-  try {
-    return (await request.json()) ?? {};
-  } catch {
-    throw new HttpError(400, "Body mesti JSON yang sah.");
-  }
-}
 
 async function getCount(env, id) {
   const count = await env.DB.prepare("SELECT * FROM stock_counts WHERE id = ?").bind(id).first();
@@ -63,34 +56,49 @@ export async function listCounts(env) {
 
 export async function createCount(env, request, user) {
   const body = await readJson(request);
-  const location = String(body.location_filter ?? "").trim() || null;
+  const location = text(body.location_filter);
+  const warehouse = body.warehouse ? await requireWarehouse(env, body.warehouse) : null;
+  const warehouseName = warehouse
+    ? (await env.DB.prepare("SELECT name FROM warehouses WHERE code = ?").bind(warehouse).first())?.name
+    : null;
+  const scopeLabel = [warehouseName, location].filter(Boolean).join(" ");
   const name =
-    String(body.name ?? "").trim() ||
-    `Stock count ${new Date().toISOString().slice(0, 10)}${location ? ` (${location})` : ""}`;
+    text(body.name) ||
+    `Stock count ${new Date().toISOString().slice(0, 10)}${scopeLabel ? ` (${scopeLabel})` : ""}`;
   if (name.length > 100) throw new HttpError(400, "Nama kiraan terlalu panjang.");
 
-  const scope = location ? "WHERE location LIKE ? || '%' COLLATE NOCASE" : "";
-  const scopeParams = location ? [location] : [];
+  const conditions = [];
+  const scopeParams = [];
+  if (warehouse) {
+    conditions.push("l.warehouse = ?");
+    scopeParams.push(warehouse);
+  }
+  if (location) {
+    conditions.push("l.location LIKE ? || '%' COLLATE NOCASE");
+    scopeParams.push(location);
+  }
+  const scope = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+
   const items = await env.DB
-    .prepare(`SELECT COUNT(*) AS count FROM stock ${scope}`)
+    .prepare(`SELECT COUNT(*) AS count FROM stock_lots l ${scope}`)
     .bind(...scopeParams)
     .first();
   if (!Number(items?.count)) {
-    throw new HttpError(400, location ? `Tiada item di lokasi bermula "${location}".` : "Tiada item stok untuk dikira.");
+    throw new HttpError(400, scopeLabel ? `Tiada stok untuk "${scopeLabel}".` : "Tiada item stok untuk dikira.");
   }
 
   const count = await env.DB
     .prepare(
-      `INSERT INTO stock_counts (name, location_filter, notes, created_by)
-       VALUES (?, ?, ?, ?) RETURNING *`
+      `INSERT INTO stock_counts (name, location_filter, warehouse, notes, created_by)
+       VALUES (?, ?, ?, ?, ?) RETURNING *`
     )
-    .bind(name, location, String(body.notes ?? "").trim() || null, user.name)
+    .bind(name, location, warehouse, text(body.notes), user.name)
     .first();
 
   await env.DB
     .prepare(
       `INSERT INTO stock_count_lines (count_id, stock_id, item_code)
-       SELECT ?, id, item_code FROM stock ${scope}`
+       SELECT ?, l.id, i.item_code FROM stock_lots l JOIN items i ON i.id = l.item_id ${scope}`
     )
     .bind(count.id, ...scopeParams)
     .run();
@@ -105,11 +113,13 @@ export async function getCountDetail(env, id) {
     .prepare(
       `SELECT l.stock_id, l.item_code, l.counted_quantity, l.counted_by, l.counted_at,
          l.system_quantity AS posted_system_quantity,
-         s.item_name, s.unit, s.location, s.quantity, s.reserved_quantity
+         i.item_name, i.unit, s.location, s.quantity, s.reserved_quantity,
+         s.warehouse, s.lot_no, s.expiry_date
        FROM stock_count_lines l
-       LEFT JOIN stock s ON s.id = l.stock_id
+       LEFT JOIN stock_lots s ON s.id = l.stock_id
+       LEFT JOIN items i ON i.id = s.item_id
        WHERE l.count_id = ?
-       ORDER BY s.location IS NULL, s.location, l.item_code`
+       ORDER BY s.warehouse, s.location IS NULL, s.location, l.item_code, s.lot_no`
     )
     .bind(id)
     .all();
@@ -159,9 +169,10 @@ export async function postCount(env, id, user) {
 
   const { results: lines } = await env.DB
     .prepare(
-      `SELECT l.stock_id, l.item_code, l.counted_quantity, s.quantity, s.reserved_quantity, s.unit
+      `SELECT l.stock_id, l.item_code, l.counted_quantity, s.quantity, s.reserved_quantity, i.unit
        FROM stock_count_lines l
-       JOIN stock s ON s.id = l.stock_id
+       JOIN stock_lots s ON s.id = l.stock_id
+       JOIN items i ON i.id = s.item_id
        WHERE l.count_id = ? AND l.counted_quantity IS NOT NULL`
     )
     .bind(id)
@@ -180,13 +191,13 @@ export async function postCount(env, id, user) {
   }
 
   const reference = `COUNT-${id}`;
-  const countedLine = "SELECT counted_quantity FROM stock_count_lines l WHERE l.count_id = ? AND l.stock_id = stock.id";
+  const countedLine = "SELECT counted_quantity FROM stock_count_lines c WHERE c.count_id = ? AND c.stock_id = stock_lots.id";
   // Set-based statements in one transaction: snapshot, log adjustments, apply.
   const statements = [
     env.DB
       .prepare(
         `UPDATE stock_count_lines
-         SET system_quantity = (SELECT quantity FROM stock WHERE stock.id = stock_count_lines.stock_id)
+         SET system_quantity = (SELECT quantity FROM stock_lots WHERE stock_lots.id = stock_count_lines.stock_id)
          WHERE count_id = ? AND counted_quantity IS NOT NULL`
       )
       .bind(id),
@@ -194,19 +205,22 @@ export async function postCount(env, id, user) {
       .prepare(
         `INSERT INTO stock_movements
            (movement_type, status, stock_id, item_code, item_name, unit, quantity, quantity_change,
-            from_location, reference, reason, notes, completed_at, created_by, completed_by)
-         SELECT 'ADJUSTMENT', 'COMPLETED', s.id, s.item_code, s.item_name, s.unit,
+            from_location, reference, reason, notes, completed_at, created_by, completed_by,
+            warehouse, lot_no, expiry_date)
+         SELECT 'ADJUSTMENT', 'COMPLETED', s.id, i.item_code, i.item_name, i.unit,
            ABS(l.counted_quantity - s.quantity), l.counted_quantity - s.quantity,
-           s.location, ?, 'Stock count', ?, datetime('now'), ?, ?
+           s.location, ?, 'Stock count', ?, datetime('now'), ?, ?,
+           s.warehouse, NULLIF(s.lot_no, ''), s.expiry_date
          FROM stock_count_lines l
-         JOIN stock s ON s.id = l.stock_id
+         JOIN stock_lots s ON s.id = l.stock_id
+         JOIN items i ON i.id = s.item_id
          WHERE l.count_id = ? AND l.counted_quantity IS NOT NULL
            AND s.quantity != l.counted_quantity AND s.reserved_quantity <= l.counted_quantity`
       )
       .bind(reference, count.name, user.name, user.name, id),
     env.DB
       .prepare(
-        `UPDATE stock SET quantity = (${countedLine})
+        `UPDATE stock_lots SET quantity = (${countedLine}), updated_at = datetime('now')
          WHERE id IN (SELECT stock_id FROM stock_count_lines WHERE count_id = ? AND counted_quantity IS NOT NULL)
            AND quantity != (${countedLine})
            AND reserved_quantity <= (${countedLine})`

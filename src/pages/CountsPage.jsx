@@ -9,7 +9,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { apiRequest } from "../api.js";
-import { formatDateTime, formatNumber } from "../format.js";
+import { formatDateTime, formatNumber, realLots, warehouseName } from "../format.js";
+import { DepartmentSelect, ExpiryBadge } from "../components/lots.jsx";
 import Drawer from "../components/Drawer.jsx";
 import { useFeedback } from "../components/Feedback.jsx";
 import { Card, EmptyState, SearchInput, Segmented, Spinner, Toolbar } from "../components/ui.jsx";
@@ -39,27 +40,32 @@ function Progress({ done, total }) {
   );
 }
 
-export function NewCountDrawer({ stock, onClose, onCreated }) {
+export function NewCountDrawer({ stock, warehouses, onClose, onCreated }) {
   const { notify } = useFeedback();
   const [name, setName] = useState("");
   const [location, setLocation] = useState("");
+  const [department, setDepartment] = useState("");
+  const lots = useMemo(
+    () => realLots(stock).filter((lot) => !department || lot.warehouse === department),
+    [stock, department]
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const prefixes = useMemo(() => {
     const set = new Set();
-    for (const item of stock) {
+    for (const item of lots) {
       const match = String(item.location ?? "").match(/^[A-Za-z]+/);
       if (match) set.add(match[0].toUpperCase());
     }
     return [...set].sort();
-  }, [stock]);
+  }, [lots]);
 
   const inScope = location.trim()
-    ? stock.filter((item) =>
+    ? lots.filter((item) =>
         String(item.location ?? "").toLowerCase().startsWith(location.trim().toLowerCase())
       ).length
-    : stock.length;
+    : lots.length;
 
   async function submit(event) {
     event.preventDefault();
@@ -68,9 +74,9 @@ export function NewCountDrawer({ stock, onClose, onCreated }) {
     try {
       const count = await apiRequest("/api/counts", {
         method: "POST",
-        body: { name, location_filter: location },
+        body: { name, location_filter: location, warehouse: department || null },
       });
-      notify(`Count sheet created with ${inScope} items.`);
+      notify(`Count sheet created with ${inScope} stock line${inScope === 1 ? "" : "s"}.`);
       onCreated(count);
     } catch (err) {
       setError(err.message);
@@ -108,6 +114,10 @@ export function NewCountDrawer({ stock, onClose, onCreated }) {
           />
         </label>
         <label className="field">
+          <span className="field-label">Department</span>
+          <DepartmentSelect warehouses={warehouses} value={department} onChange={setDepartment} allowAll />
+        </label>
+        <label className="field">
           <span className="field-label">
             Location <em>(optional)</em>
           </span>
@@ -136,7 +146,9 @@ export function NewCountDrawer({ stock, onClose, onCreated }) {
           )}
         </label>
         <div className={`alert ${inScope ? "alert-info" : "alert-error"}`}>
-          {inScope ? `${inScope} item${inScope === 1 ? "" : "s"} will be on this count sheet.` : "No items match this location."}
+          {inScope
+            ? `${inScope} stock line${inScope === 1 ? "" : "s"} (item × lot) will be on this count sheet.`
+            : "No stock matches this department and location."}
         </div>
         {error && <div className="alert alert-error">{error}</div>}
       </form>
@@ -144,7 +156,7 @@ export function NewCountDrawer({ stock, onClose, onCreated }) {
   );
 }
 
-function CountList({ counts, loading, onOpen, onNew }) {
+function CountList({ counts, warehouses, loading, onOpen, onNew }) {
   if (!counts.length) {
     return (
       <Card>
@@ -184,7 +196,8 @@ function CountList({ counts, loading, onOpen, onNew }) {
                   <div className="cell-item">
                     <strong>{count.name}</strong>
                     <span>
-                      COUNT-{count.id} · {count.location_filter ? `Location ${count.location_filter}*` : "Whole warehouse"}
+                      COUNT-{count.id} · {count.warehouse ? warehouseName(count.warehouse, warehouses) : "All departments"}
+                      {count.location_filter ? ` · Location ${count.location_filter}*` : ""}
                     </span>
                   </div>
                 </td>
@@ -211,7 +224,7 @@ function CountList({ counts, loading, onOpen, onNew }) {
   );
 }
 
-function CountSheet({ id, isAdmin, onBack, onChanged }) {
+function CountSheet({ id, isAdmin, warehouses, onBack, onChanged }) {
   const { notify, confirm } = useFeedback();
   const [count, setCount] = useState(null);
   const [error, setError] = useState("");
@@ -329,7 +342,7 @@ function CountSheet({ id, isAdmin, onBack, onChanged }) {
 
   const visible = rows.filter((row) => {
     const term = search.trim().toLowerCase();
-    if (term && ![row.item_code, row.item_name, row.location].some((v) => v && String(v).toLowerCase().includes(term))) {
+    if (term && ![row.item_code, row.item_name, row.location, row.lot_no].some((v) => v && String(v).toLowerCase().includes(term))) {
       return false;
     }
     if (filter === "todo") return row.counted == null;
@@ -424,7 +437,8 @@ function CountSheet({ id, isAdmin, onBack, onChanged }) {
               <CountStatus status={count.status} />
             </div>
             <p className="muted small">
-              COUNT-{count.id} · {count.location_filter ? `Location ${count.location_filter}*` : "Whole warehouse"} ·
+              COUNT-{count.id} · {count.warehouse ? warehouseName(count.warehouse, warehouses) : "All departments"}
+              {count.location_filter ? ` · Location ${count.location_filter}*` : ""} ·
               Started {formatDateTime(count.created_at)}
               {count.created_by ? ` by ${count.created_by}` : ""}
               {count.closed_at &&
@@ -517,6 +531,8 @@ function CountSheet({ id, isAdmin, onBack, onChanged }) {
             <thead>
               <tr>
                 <th>Item</th>
+                <th>Department</th>
+                <th>Lot / Expiry</th>
                 <th>Location</th>
                 <th className="num">System</th>
                 <th className="num">Counted</th>
@@ -530,6 +546,13 @@ function CountSheet({ id, isAdmin, onBack, onChanged }) {
                     <div className="cell-item">
                       <strong>{row.item_code}</strong>
                       <span>{row.item_name ?? "Item deleted"}</span>
+                    </div>
+                  </td>
+                  <td data-label="Department">{warehouseName(row.warehouse, warehouses)}</td>
+                  <td data-label="Lot / Expiry">
+                    <div className="cell-item">
+                      <strong>{row.lot_no || "—"}</strong>
+                      {row.expiry_date && <ExpiryBadge date={row.expiry_date} compact />}
                     </div>
                   </td>
                   <td data-label="Location">{row.location ?? <span className="muted">—</span>}</td>
@@ -547,7 +570,7 @@ function CountSheet({ id, isAdmin, onBack, onChanged }) {
                           step="any"
                           value={values[row.stock_id] ?? ""}
                           placeholder="—"
-                          aria-label={`Counted quantity for ${row.item_code}`}
+                          aria-label={`Counted quantity for ${row.item_code}${row.lot_no ? ` lot ${row.lot_no}` : ""}`}
                           onChange={(e) => setValue(row.stock_id, e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
@@ -606,7 +629,7 @@ function CountSheet({ id, isAdmin, onBack, onChanged }) {
   );
 }
 
-export default function CountsPage({ params, isAdmin, actions, refreshKey }) {
+export default function CountsPage({ params, isAdmin, warehouses, actions, refreshKey }) {
   const [counts, setCounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -633,6 +656,7 @@ export default function CountsPage({ params, isAdmin, actions, refreshKey }) {
         key={id}
         id={id}
         isAdmin={isAdmin}
+        warehouses={warehouses}
         onBack={() => actions.navigate("counts")}
         onChanged={() => {
           load();
@@ -647,6 +671,7 @@ export default function CountsPage({ params, isAdmin, actions, refreshKey }) {
       {error && <div className="alert alert-error">{error}</div>}
       <CountList
         counts={counts}
+        warehouses={warehouses}
         loading={loading}
         onOpen={(countId) => actions.navigate("counts", { id: countId })}
         onNew={() => actions.openNewCount()}

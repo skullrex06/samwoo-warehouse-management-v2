@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
-import { availableQuantity, formatNumber } from "../format.js";
 
-// Searchable stock item picker with keyboard navigation.
-export default function ItemPicker({ stock, value, onChange, invalid }) {
-  const selected = stock.find((item) => item.id === value) ?? null;
+// Searchable picker with keyboard navigation.
+// options: [{ id, title, subtitle, meta, metaSub, tone, search }]
+export default function ItemPicker({ options, value, onChange, invalid, placeholder = "Search…" }) {
+  const selected = options.find((option) => option.id === value) ?? null;
   const [open, setOpen] = useState(!selected);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -12,18 +12,12 @@ export default function ItemPicker({ stock, value, onChange, invalid }) {
 
   const results = useMemo(() => {
     const term = query.trim().toLowerCase();
-    const list = term
-      ? stock.filter((item) =>
-          [item.item_code, item.item_name, item.location, item.description].some(
-            (field) => field && String(field).toLowerCase().includes(term)
-          )
-        )
-      : stock;
-    return list.slice(0, 50);
-  }, [stock, query]);
+    const list = term ? options.filter((option) => option.search.toLowerCase().includes(term)) : options;
+    return list.slice(0, 60);
+  }, [options, query]);
 
-  function choose(item) {
-    onChange(item.id);
+  function choose(option) {
+    onChange(option.id);
     setOpen(false);
     setQuery("");
   }
@@ -57,8 +51,8 @@ export default function ItemPicker({ stock, value, onChange, invalid }) {
         }}
       >
         <span className="picker-main">
-          <strong>{selected.item_code}</strong>
-          <span>{selected.item_name}</span>
+          <strong>{selected.title}</strong>
+          <span>{selected.subtitle}</span>
         </span>
         <span className="picker-change">
           Change <ChevronDown size={14} />
@@ -75,7 +69,7 @@ export default function ItemPicker({ stock, value, onChange, invalid }) {
           ref={inputRef}
           data-autofocus
           value={query}
-          placeholder="Search by code, name or location…"
+          placeholder={placeholder}
           onChange={(event) => {
             setQuery(event.target.value);
             setActive(0);
@@ -89,26 +83,26 @@ export default function ItemPicker({ stock, value, onChange, invalid }) {
         />
       </div>
       <ul className="picker-list" id="picker-list" role="listbox">
-        {results.length === 0 && <li className="picker-empty">No matching items</li>}
-        {results.map((item, index) => (
+        {results.length === 0 && <li className="picker-empty">No matches</li>}
+        {results.map((option, index) => (
           <li
-            key={item.id}
+            key={option.id}
             role="option"
             aria-selected={index === active}
             className={index === active ? "active" : ""}
             onMouseEnter={() => setActive(index)}
             onMouseDown={(event) => {
               event.preventDefault();
-              choose(item);
+              choose(option);
             }}
           >
             <span className="picker-main">
-              <strong>{item.item_code}</strong>
-              <span>{item.item_name}</span>
+              <strong>{option.title}</strong>
+              <span>{option.subtitle}</span>
             </span>
             <span className="picker-meta">
-              {formatNumber(availableQuantity(item))} {item.unit}
-              {item.location && <small>{item.location}</small>}
+              {option.meta}
+              {option.metaSub && <small className={option.tone ? `text-${option.tone}` : ""}>{option.metaSub}</small>}
             </span>
           </li>
         ))}

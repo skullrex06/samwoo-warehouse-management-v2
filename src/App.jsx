@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -19,14 +19,15 @@ import {
   XCircle,
 } from "lucide-react";
 import { apiRequest } from "./api.js";
-import { isLowStock } from "./format.js";
+import { buildItems, isLowStock, warehouseName } from "./format.js";
 import { useAuth } from "./auth.jsx";
 import UsersPage, { initials } from "./pages/UsersPage.jsx";
 import CountsPage, { NewCountDrawer } from "./pages/CountsPage.jsx";
 import { ChangePasswordDrawer, UserFormDrawer } from "./components/UserDrawers.jsx";
 import { useFeedback } from "./components/Feedback.jsx";
 import MovementDrawer from "./components/MovementDrawer.jsx";
-import StockFormDrawer from "./components/StockFormDrawer.jsx";
+import ItemFormDrawer from "./components/ItemFormDrawer.jsx";
+import LotFormDrawer from "./components/LotFormDrawer.jsx";
 import StockDetailDrawer from "./components/StockDetailDrawer.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import StockPage from "./pages/StockPage.jsx";
@@ -34,12 +35,12 @@ import MovementListPage from "./pages/MovementListPage.jsx";
 
 const routes = [
   { slug: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview", subtitle: "Warehouse overview at a glance" },
-  { slug: "stock", label: "Stock", icon: Package, group: "Inventory", subtitle: "Items, quantities and locations", primary: { label: "Add item", run: (a) => a.openStockForm() } },
+  { slug: "stock", label: "Stock", icon: Package, group: "Inventory", subtitle: "Items, quantities and locations", primary: { label: "Add item", run: (a) => a.openItemForm() } },
   { slug: "counts", label: "Stock Count", icon: ClipboardCheck, group: "Inventory", subtitle: "Count physical stock and correct differences", primary: { label: "New count", run: (a) => a.openNewCount() } },
   { slug: "history", label: "Movement History", icon: History, group: "Inventory", subtitle: "Every stock change, newest first" },
   { slug: "incoming", label: "Incoming", icon: PackagePlus, group: "Operations", subtitle: "Goods received into the warehouse", primary: { label: "Receive stock", run: (a) => a.openMovement("incoming") } },
   { slug: "outgoing", label: "Outgoing", icon: Truck, group: "Operations", subtitle: "Orders reserved and dispatched to customers", primary: { label: "New outgoing", run: (a) => a.openMovement("outgoing") } },
-  { slug: "transfers", label: "Transfers", icon: ArrowLeftRight, group: "Operations", subtitle: "Item moves between warehouse locations", primary: { label: "New transfer", run: (a) => a.openMovement("transfer") } },
+  { slug: "transfers", label: "Transfers", icon: ArrowLeftRight, group: "Operations", subtitle: "Stock moves between departments and locations", primary: { label: "New transfer", run: (a) => a.openMovement("transfer") } },
   { slug: "scrap", label: "Scrap & Defect", icon: AlertTriangle, group: "Operations", subtitle: "Damaged and written-off stock", primary: { label: "Record scrap / defect", run: (a) => a.openMovement("scrap") } },
   { slug: "users", label: "Users", icon: Users, group: "Admin", adminOnly: true, subtitle: "Team accounts and access", primary: { label: "Add user", run: (a) => a.openUserForm() } },
 ];
@@ -91,6 +92,7 @@ function readHash() {
 function useLiveData() {
   const [stock, setStock] = useState([]);
   const [movements, setMovements] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [updatedAt, setUpdatedAt] = useState(null);
@@ -98,11 +100,13 @@ function useLiveData() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [stockData, movementData] = await Promise.all([
+      const [stockData, movementData, warehouseData] = await Promise.all([
         apiRequest("/api/stock"),
         apiRequest("/api/movements?limit=1000"),
+        apiRequest("/api/warehouses"),
       ]);
       setStock(Array.isArray(stockData) ? stockData : []);
+      setWarehouses(Array.isArray(warehouseData) ? warehouseData : []);
       setMovements(Array.isArray(movementData) ? movementData : []);
       setError("");
       setUpdatedAt(new Date());
@@ -117,7 +121,7 @@ function useLiveData() {
     reload();
   }, [reload]);
 
-  return { stock, movements, loading, error, updatedAt, reload };
+  return { stock, movements, warehouses, loading, error, updatedAt, reload };
 }
 
 export default function App() {
@@ -125,7 +129,8 @@ export default function App() {
   const auth = useAuth();
   const [usersRefresh, setUsersRefresh] = useState(0);
   const [countsRefresh, setCountsRefresh] = useState(0);
-  const { stock, movements, loading, error, updatedAt, reload } = useLiveData();
+  const { stock, movements, warehouses, loading, error, updatedAt, reload } = useLiveData();
+  const items = useMemo(() => buildItems(stock), [stock]);
   const [route, setRoute] = useState(readHash);
   const [menuOpen, setMenuOpen] = useState(false);
   const [drawer, setDrawer] = useState(null);
@@ -144,7 +149,7 @@ export default function App() {
   const visibleRoutes = routes.filter((r) => !r.adminOnly || auth.isAdmin);
   const current = visibleRoutes.find((r) => r.slug === route.slug) ?? visibleRoutes[0];
   const pendingCount = movements.filter((m) => m.movement_type === "OUTGOING" && m.status === "PENDING").length;
-  const lowCount = stock.filter(isLowStock).length;
+  const lowCount = items.filter(isLowStock).length;
   const badges = { outgoing: pendingCount, stock: lowCount };
 
   async function finishOrder(movement, action) {
@@ -174,27 +179,45 @@ export default function App() {
       window.location.hash = `/${slug}${query}`;
       setMenuOpen(false);
     },
-    openMovement: (kind, stockId) => setDrawer({ type: "movement", kind, stockId }),
-    openStockForm: (item) => setDrawer({ type: "stockForm", item }),
-    openStockDetail: (item) => setDrawer({ type: "stockDetail", id: item.id }),
+    // initial: { stockId, itemId, warehouse, lotNo }
+    openMovement: (kind, initial = {}) => setDrawer({ type: "movement", kind, initial }),
+    openItemForm: (item) => setDrawer({ type: "itemForm", item }),
+    openLotForm: (lot) => setDrawer({ type: "lotForm", lot }),
+    openStockDetail: (itemId) => setDrawer({ type: "stockDetail", itemId }),
     openUserForm: (user) => setDrawer({ type: "userForm", user }),
     openNewCount: () => setDrawer({ type: "newCount" }),
     reload,
     canDelete: auth.isAdmin,
     dispatch: (m) => finishOrder(m, "dispatch"),
     cancel: (m) => finishOrder(m, "cancel"),
-    async deleteStock(item) {
+    async deleteItem(item) {
       const ok = await confirm({
         title: `Delete ${item.item_code}?`,
-        message: `${item.item_name} will be removed from stock. Its movement history is kept. This can't be undone.`,
+        message: `${item.item_name} and all its lots (${item.quantity} ${item.unit} on hand) will be removed. Removed stock is logged in Movement History. This can't be undone.`,
         confirmLabel: "Delete item",
         tone: "danger",
       });
       if (!ok) return;
       try {
-        await apiRequest(`/api/stock/${item.id}`, { method: "DELETE" });
+        await apiRequest(`/api/items/${item.id}`, { method: "DELETE" });
         notify(`${item.item_code} deleted.`);
         setDrawer(null);
+        reload();
+      } catch (err) {
+        notify(err.message, "error");
+      }
+    },
+    async deleteLot(lot) {
+      const ok = await confirm({
+        title: `Delete this lot of ${lot.item_code}?`,
+        message: `${warehouseName(lot.warehouse, warehouses)} · ${lot.lot_no ? `Lot ${lot.lot_no}` : "No lot"} · ${lot.quantity} ${lot.unit} on hand. The removed quantity is logged in Movement History.`,
+        confirmLabel: "Delete lot",
+        tone: "danger",
+      });
+      if (!ok) return;
+      try {
+        await apiRequest(`/api/stock/${lot.id}`, { method: "DELETE" });
+        notify(`Lot deleted.`);
         reload();
       } catch (err) {
         notify(err.message, "error");
@@ -203,8 +226,8 @@ export default function App() {
   };
 
   const closeDrawer = useCallback(() => setDrawer(null), []);
-  const detailItem = drawer?.type === "stockDetail" ? stock.find((i) => i.id === drawer.id) : null;
-  const shared = { stock, movements, loading, actions };
+  const detailItem = drawer?.type === "stockDetail" ? items.find((i) => i.id === drawer.itemId) : null;
+  const shared = { stock, movements, warehouses, loading, actions };
 
   const pages = {
     dashboard: <DashboardPage {...shared} />,
@@ -220,7 +243,7 @@ export default function App() {
           { value: "out", label: "Out", match: (m) => Number(m.quantity_change) < 0 },
           { value: "other", label: "Other", match: (m) => !Number(m.quantity_change) },
         ]}
-        columns={["date", "type", "item", "quantity", "change", "details", "reference", "by", "status"]}
+        columns={["date", "type", "item", "lot", "quantity", "change", "dept", "details", "reference", "by", "status"]}
         emptyIcon={History}
         emptyTitle="No movements yet"
         emptyMessage="Receiving, dispatching and adjusting stock will build up the history here."
@@ -232,7 +255,7 @@ export default function App() {
         {...shared}
         key="incoming"
         types={["INCOMING"]}
-        columns={["date", "item", "quantity", "supplier", "reference", "to", "notes"]}
+        columns={["date", "item", "lot", "quantity", "dept", "supplier", "reference", "to", "by"]}
         emptyIcon={PackagePlus}
         emptyTitle="No goods received yet"
         emptyMessage="Record deliveries from suppliers to add stock."
@@ -251,7 +274,7 @@ export default function App() {
           { value: "CANCELLED", label: "Cancelled", match: (m) => m.status === "CANCELLED" },
           { value: "ALL", label: "All", match: () => true },
         ]}
-        columns={["date", "item", "quantity", "customer", "reference", "from", "status"]}
+        columns={["date", "item", "lot", "quantity", "dept", "customer", "reference", "status"]}
         renderActions={(m) =>
           m.status === "PENDING" && (
             <div className="row-actions">
@@ -272,7 +295,7 @@ export default function App() {
         {...shared}
         key="transfers"
         types={["TRANSFER"]}
-        columns={["date", "item", "quantity", "from", "to", "reference", "notes"]}
+        columns={["date", "item", "lot", "quantity", "deptMove", "reference", "by"]}
         emptyIcon={ArrowLeftRight}
         emptyTitle="No transfers yet"
         emptyMessage="Move items between locations and the record will appear here."
@@ -281,7 +304,13 @@ export default function App() {
       />
     ),
     counts: (
-      <CountsPage params={route.params} isAdmin={auth.isAdmin} actions={actions} refreshKey={countsRefresh} />
+      <CountsPage
+        params={route.params}
+        isAdmin={auth.isAdmin}
+        warehouses={warehouses}
+        actions={actions}
+        refreshKey={countsRefresh}
+      />
     ),
     users: auth.isAdmin && (
       <UsersPage currentUser={auth.user} openUserForm={actions.openUserForm} refreshKey={usersRefresh} />
@@ -296,7 +325,7 @@ export default function App() {
           { value: "DEFECT", label: "Defect", match: (m) => m.movement_type === "DEFECT" },
           { value: "SCRAP", label: "Scrap", match: (m) => m.movement_type === "SCRAP" },
         ]}
-        columns={["date", "type", "item", "quantity", "reason", "from", "reference"]}
+        columns={["date", "type", "item", "lot", "quantity", "dept", "reason", "by"]}
         emptyIcon={AlertTriangle}
         emptyTitle="No scrap or defects recorded"
         emptyMessage="Write off damaged or disposed stock here."
@@ -407,10 +436,11 @@ export default function App() {
 
       {drawer?.type === "movement" && (
         <MovementDrawer
-          key={`${drawer.kind}-${drawer.stockId}`}
+          key={`${drawer.kind}-${JSON.stringify(drawer.initial)}`}
           kind={drawer.kind}
           stock={stock}
-          initialStockId={drawer.stockId}
+          warehouses={warehouses}
+          initial={drawer.initial}
           onClose={closeDrawer}
           onSaved={reload}
         />
@@ -427,6 +457,7 @@ export default function App() {
       {drawer?.type === "newCount" && (
         <NewCountDrawer
           stock={stock}
+          warehouses={warehouses}
           onClose={closeDrawer}
           onCreated={(count) => {
             setDrawer(null);
@@ -435,17 +466,20 @@ export default function App() {
           }}
         />
       )}
-      {drawer?.type === "stockForm" && (
-        <StockFormDrawer item={drawer.item} stock={stock} onClose={closeDrawer} onSaved={reload} />
+      {drawer?.type === "itemForm" && (
+        <ItemFormDrawer item={drawer.item} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />
+      )}
+      {drawer?.type === "lotForm" && (
+        <LotFormDrawer lot={drawer.lot} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />
       )}
       {detailItem && (
         <StockDetailDrawer
           item={detailItem}
           movements={movements}
+          warehouses={warehouses}
+          actions={actions}
+          canDelete={auth.isAdmin}
           onClose={closeDrawer}
-          onAction={actions.openMovement}
-          onEdit={actions.openStockForm}
-          onDelete={auth.isAdmin ? actions.deleteStock : null}
         />
       )}
     </div>
