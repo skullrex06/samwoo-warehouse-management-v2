@@ -2235,3 +2235,125 @@ a {
   outline: none;
   box-shadow: 0 0 0 3px rgb(37 99 235 / 15%);
 }
+
+/* ==========================================================================
+   Import
+   ========================================================================== */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-2);
+}
+
+.steps li::marker {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.steps li .btn {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+
+.dropzone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text-3);
+  cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+
+.dropzone:hover,
+.dropzone.dragging {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.dropzone strong {
+  display: block;
+  color: var(--text);
+}
+
+.dropzone small {
+  display: block;
+  font-size: 12px;
+}
+
+.dropzone input {
+  display: none;
+}
+
+.field-help {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.field-help summary {
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.field-help ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.field-help li + li {
+  margin-top: 4px;
+}
+
+.import-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.import-summary > div {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.import-summary span {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.import-summary strong {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.import-table {
+  max-height: 420px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: auto;
+}
+
+.import-table .table td,
+.import-table .table th {
+  padding: 8px 12px;
+}
+
+.row-error {
+  background: var(--danger-bg);
+}
+
+@media (max-width: 600px) {
+  .import-summary {
+    grid-template-columns: 1fr 1fr;
+  }
+}

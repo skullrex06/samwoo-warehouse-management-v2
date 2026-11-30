@@ -28,6 +28,7 @@ import { useFeedback } from "./components/Feedback.jsx";
 import MovementDrawer from "./components/MovementDrawer.jsx";
 import ItemFormDrawer from "./components/ItemFormDrawer.jsx";
 import LotFormDrawer from "./components/LotFormDrawer.jsx";
+import ImportDrawer from "./components/ImportDrawer.jsx";
 import StockDetailDrawer from "./components/StockDetailDrawer.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import StockPage from "./pages/StockPage.jsx";
@@ -183,6 +184,7 @@ export default function App() {
     openMovement: (kind, initial = {}) => setDrawer({ type: "movement", kind, initial }),
     openItemForm: (item) => setDrawer({ type: "itemForm", item }),
     openLotForm: (lot) => setDrawer({ type: "lotForm", lot }),
+    openImport: () => setDrawer({ type: "import" }),
     openStockDetail: (itemId) => setDrawer({ type: "stockDetail", itemId }),
     openUserForm: (user) => setDrawer({ type: "userForm", user }),
     openNewCount: () => setDrawer({ type: "newCount" }),
@@ -468,6 +470,9 @@ export default function App() {
       )}
       {drawer?.type === "itemForm" && (
         <ItemFormDrawer item={drawer.item} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />
+      )}
+      {drawer?.type === "import" && (
+        <ImportDrawer warehouses={warehouses} onClose={closeDrawer} onImported={reload} />
       )}
       {drawer?.type === "lotForm" && (
         <LotFormDrawer lot={drawer.lot} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />

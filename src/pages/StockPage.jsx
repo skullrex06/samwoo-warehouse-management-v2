@@ -11,6 +11,7 @@ import {
   Plus,
   Trash2,
   Truck,
+  Upload,
 } from "lucide-react";
 import {
   availableQuantity,
@@ -122,6 +123,11 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
             <button className="btn btn-secondary" onClick={() => downloadCsv("stock", csvColumns, rows)} disabled={rows.length === 0}>
               <Download size={15} /> Export CSV
             </button>
+            {actions.canDelete && (
+              <button className="btn btn-secondary" onClick={() => actions.openImport()}>
+                <Upload size={15} /> Import
+              </button>
+            )}
           </Toolbar>
           <div className="toolbar-row">
             <Segmented

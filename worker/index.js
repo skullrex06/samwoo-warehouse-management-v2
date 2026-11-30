@@ -22,6 +22,7 @@ import {
   cancelCount,
 } from "./counts.js";
 import { HttpError, ensureSchema } from "./db.js";
+import { importStock } from "./import.js";
 import {
   listWarehouses,
   listStock,
@@ -87,6 +88,9 @@ const routes = [
   ["POST", /^\/api\/items$/, "user", ({ env, request, user }) => created(createItem(env, request, user))],
   ["PUT", /^\/api\/items\/(\d+)$/, "user", ({ env, request, params }) => updateItem(env, request, id(params))],
   ["DELETE", /^\/api\/items\/(\d+)$/, "admin", ({ env, user, params }) => deleteItem(env, id(params), user)],
+
+  ["POST", /^\/api\/import\/preview$/, "admin", ({ env, request, user }) => importStock(env, request, user, { dryRun: true })],
+  ["POST", /^\/api\/import$/, "admin", ({ env, request, user }) => importStock(env, request, user)],
 
   ["GET", /^\/api\/stock$/, "user", ({ env }) => listStock(env)],
   ["PUT", /^\/api\/stock\/(\d+)$/, "user", ({ env, request, user, params }) => updateLot(env, request, id(params), user)],
