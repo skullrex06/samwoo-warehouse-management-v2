@@ -36,17 +36,15 @@ export const movementKinds = {
   },
   transfer: {
     title: "Transfer location",
-    subtitle: "Moves the whole item to a new location in the warehouse.",
+    subtitle: "Move stock to another department, or the whole lot to a new location.",
     icon: ArrowLeftRight,
     endpoint: "/api/movements/transfer",
-    submitLabel: "Transfer item",
-    noQuantity: true,
+    submitLabel: "Transfer",
     fields: [
-      { name: "to_location", label: "New location", required: true, placeholder: "e.g. B-2-1", locationList: true },
       { name: "reference", label: "Reference" },
       { name: "notes", label: "Notes", textarea: true },
     ],
-    success: (m) => `${m.item_code} moved to ${m.to_location}.`,
+    success: (m) => `${m.item_code} transferred.`,
   },
   scrap: {
     title: "Record scrap / defect",

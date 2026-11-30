@@ -4,7 +4,7 @@
 // random bearer token; only its SHA-256 hash is stored, so a database leak
 // does not expose usable tokens.
 
-import { HttpError } from "./movements.js";
+import { HttpError } from "./db.js";
 
 export const ROLES = ["ADMIN", "STAFF"];
 const SESSION_DAYS = 14;

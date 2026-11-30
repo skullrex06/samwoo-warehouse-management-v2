@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
-import { formatDateTime, matchesSearch, movementTypeLabels, statusLabels } from "../format.js";
+import { formatDateTime, matchesSearch, movementTypeLabels, statusLabels, warehouseName } from "../format.js";
 import MovementTable from "../components/MovementTable.jsx";
+import { DepartmentSelect } from "../components/lots.jsx";
+import { downloadCsv } from "../csv.js";
 import { Card, EmptyState, SearchInput, Segmented, Toolbar } from "../components/ui.jsx";
 
-const csvColumns = [
+const csvColumnsFor = (warehouses) => [
   ["Date", (m) => formatDateTime(m.created_at)],
   ["Type", (m) => movementTypeLabels[m.movement_type] ?? m.movement_type],
   ["Status", (m) => statusLabels[m.status] ?? m.status],
@@ -13,33 +15,24 @@ const csvColumns = [
   ["Quantity", (m) => m.quantity],
   ["Unit", (m) => m.unit],
   ["Stock Change", (m) => m.quantity_change],
+  ["Department", (m) => warehouseName(m.warehouse, warehouses)],
+  ["To Department", (m) => (m.to_warehouse ? warehouseName(m.to_warehouse, warehouses) : "")],
+  ["Lot No", (m) => m.lot_no],
+  ["Expiry Date", (m) => m.expiry_date],
   ["From", (m) => m.from_location],
   ["To", (m) => m.to_location],
   ["Party", (m) => m.party],
   ["Reference", (m) => m.reference],
   ["Reason", (m) => m.reason],
   ["Notes", (m) => m.notes],
+  ["By", (m) => m.created_by],
+  ["Completed By", (m) => m.completed_by],
 ];
-
-function downloadCsv(rows, name) {
-  const escape = (value) => {
-    const text = value == null ? "" : String(value);
-    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
-  const csv = [
-    csvColumns.map(([label]) => label).join(","),
-    ...rows.map((m) => csvColumns.map(([, get]) => escape(get(m))).join(",")),
-  ].join("\n");
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" }));
-  link.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(link.href);
-}
 
 // Generic list of movements for one module: search, segment filter, table, export.
 export default function MovementListPage({
   movements,
+  warehouses = [],
   loading,
   types,
   segments,
@@ -54,8 +47,13 @@ export default function MovementListPage({
 }) {
   const [search, setSearch] = useState("");
   const [segment, setSegment] = useState(defaultSegment ?? segments?.[0]?.value);
+  const [department, setDepartment] = useState("");
 
-  const scoped = movements.filter((m) => types.includes(m.movement_type));
+  const scoped = movements.filter(
+    (m) =>
+      types.includes(m.movement_type) &&
+      (!department || m.warehouse === department || m.to_warehouse === department)
+  );
   const active = segments?.find((s) => s.value === segment);
   const rows = scoped.filter((m) => (!active || active.match(m)) && matchesSearch(m, search));
 
@@ -64,7 +62,14 @@ export default function MovementListPage({
       <Card padded={false}>
         <div className="card-toolbar">
           <Toolbar>
-            <SearchInput value={search} onChange={setSearch} placeholder="Search item, reference, party…" />
+            <SearchInput value={search} onChange={setSearch} placeholder="Search item, lot, reference, party…" />
+            <DepartmentSelect
+              className="filter-select"
+              warehouses={warehouses}
+              value={department}
+              onChange={setDepartment}
+              allowAll
+            />
             {segments && (
               <Segmented
                 value={segment}
@@ -77,13 +82,15 @@ export default function MovementListPage({
               />
             )}
             {exportName && (
-              <button
-                className="btn btn-secondary"
-                onClick={() => downloadCsv(rows, exportName)}
-                disabled={rows.length === 0}
-              >
-                <Download size={15} /> Export CSV
-              </button>
+              <div className="toolbar-end">
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => downloadCsv(exportName, csvColumnsFor(warehouses), rows)}
+                  disabled={rows.length === 0}
+                >
+                  <Download size={15} /> Export CSV
+                </button>
+              </div>
             )}
           </Toolbar>
         </div>
@@ -92,6 +99,7 @@ export default function MovementListPage({
           movements={rows}
           columns={columns}
           renderActions={renderActions}
+          warehouses={warehouses}
           empty={
             scoped.length === 0 && !loading ? (
               <EmptyState icon={emptyIcon} title={emptyTitle} message={emptyMessage} action={emptyAction} />

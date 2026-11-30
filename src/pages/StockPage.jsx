@@ -4,71 +4,134 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Download,
   PackagePlus,
   PackageSearch,
   Pencil,
   Plus,
   Trash2,
   Truck,
+  Upload,
 } from "lucide-react";
-import { availableQuantity, formatNumber, isLowStock } from "../format.js";
+import {
+  availableQuantity,
+  buildItems,
+  expiryStatus,
+  formatNumber,
+  isLowStock,
+  warehouseName,
+} from "../format.js";
+import { DepartmentSelect, ExpiryBadge } from "../components/lots.jsx";
 import { Card, EmptyState, RowMenu, SearchInput, Segmented, Toolbar } from "../components/ui.jsx";
+import { downloadCsv } from "../csv.js";
 
 const columns = [
   { key: "item_code", label: "Item" },
+  { key: "warehouse", label: "Department" },
+  { key: "lot_no", label: "Lot" },
+  { key: "expiry_date", label: "Expiry" },
   { key: "location", label: "Location" },
   { key: "quantity", label: "On hand", numeric: true },
   { key: "reserved_quantity", label: "Reserved", numeric: true },
   { key: "available", label: "Available", numeric: true },
-  { key: "min_stock", label: "Min", numeric: true },
 ];
 
-function sortValue(item, key) {
-  if (key === "available") return availableQuantity(item);
-  const value = item[key];
-  return typeof value === "number" ? value : String(value ?? "").toLowerCase();
+function sortValue(row, key) {
+  if (key === "available") return availableQuantity(row);
+  const value = row[key];
+  if (typeof value === "number") return value;
+  if (value == null || value === "") return key === "expiry_date" ? "9999" : "￿";
+  return String(value).toLowerCase();
 }
 
-export default function StockPage({ stock, loading, filter, setFilter, actions }) {
+export default function StockPage({ stock, warehouses, loading, filter, setFilter, actions }) {
   const [search, setSearch] = useState("");
+  const [department, setDepartment] = useState("");
   const [sort, setSort] = useState({ key: "item_code", dir: 1 });
 
-  const counts = {
-    all: stock.length,
-    low: stock.filter(isLowStock).length,
-    out: stock.filter((item) => Number(item.quantity) <= 0).length,
+  const items = useMemo(() => buildItems(stock), [stock]);
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const lowItems = useMemo(() => new Set(items.filter(isLowStock).map((i) => i.id)), [items]);
+  const outItems = useMemo(() => new Set(items.filter((i) => i.quantity <= 0).map((i) => i.id)), [items]);
+
+  const matchers = {
+    all: () => true,
+    low: (row) => lowItems.has(row.item_id),
+    out: (row) => outItems.has(row.item_id),
+    soon: (row) => row.id != null && Number(row.quantity) > 0 && expiryStatus(row.expiry_date) === "soon",
+    expired: (row) => row.id != null && Number(row.quantity) > 0 && expiryStatus(row.expiry_date) === "expired",
   };
+
+  const scoped = stock.filter((row) => !department || row.warehouse === department);
+  const counts = Object.fromEntries(Object.entries(matchers).map(([key, match]) => [key, scoped.filter(match).length]));
 
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return stock
-      .filter((item) =>
-        filter === "low" ? isLowStock(item) : filter === "out" ? Number(item.quantity) <= 0 : true
-      )
+    const match = matchers[filter] ?? matchers.all;
+    return scoped
+      .filter(match)
       .filter(
-        (item) =>
+        (row) =>
           !term ||
-          [item.item_code, item.item_name, item.location, item.description].some(
+          [row.item_code, row.item_name, row.location, row.lot_no, row.description].some(
             (field) => field && String(field).toLowerCase().includes(term)
           )
       )
       .sort((a, b) => {
         const x = sortValue(a, sort.key);
         const y = sortValue(b, sort.key);
-        return (x > y ? 1 : x < y ? -1 : 0) * sort.dir;
+        if (x !== y) return (x > y ? 1 : -1) * sort.dir;
+        return String(a.expiry_date ?? "9999").localeCompare(String(b.expiry_date ?? "9999"));
       });
-  }, [stock, filter, search, sort]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scoped, filter, search, sort, lowItems, outItems]);
+
+  const csvColumns = [
+    ["Item Code", (r) => r.item_code],
+    ["Item Name", (r) => r.item_name],
+    ["Department", (r) => (r.warehouse ? warehouseName(r.warehouse, warehouses) : "")],
+    ["Lot No", (r) => r.lot_no],
+    ["Expiry Date", (r) => r.expiry_date],
+    ["Location", (r) => r.location],
+    ["Unit", (r) => r.unit],
+    ["On Hand", (r) => r.quantity],
+    ["Reserved", (r) => r.reserved_quantity],
+    ["Available", (r) => availableQuantity(r)],
+    ["Item Min Stock", (r) => r.min_stock],
+    ["Item Total", (r) => itemById.get(r.item_id)?.quantity],
+  ];
 
   function toggleSort(key) {
     setSort((current) => ({ key, dir: current.key === key ? -current.dir : 1 }));
   }
+
+  const openItem = (row) => actions.openStockDetail(row.item_id);
 
   return (
     <div className="page">
       <Card padded={false}>
         <div className="card-toolbar">
           <Toolbar>
-            <SearchInput value={search} onChange={setSearch} placeholder="Search code, name or location…" />
+            <SearchInput value={search} onChange={setSearch} placeholder="Search code, name, lot or location…" />
+            <DepartmentSelect
+              className="filter-select"
+              warehouses={warehouses}
+              value={department}
+              onChange={setDepartment}
+              allowAll
+            />
+            <div className="toolbar-end">
+              <button className="btn btn-secondary" onClick={() => downloadCsv("stock", csvColumns, rows)} disabled={rows.length === 0}>
+                <Download size={15} /> Export CSV
+              </button>
+              {actions.canDelete && (
+                <button className="btn btn-secondary" onClick={() => actions.openImport()}>
+                  <Upload size={15} /> Import
+                </button>
+              )}
+            </div>
+          </Toolbar>
+          <div className="toolbar-row">
             <Segmented
               value={filter}
               onChange={setFilter}
@@ -76,28 +139,30 @@ export default function StockPage({ stock, loading, filter, setFilter, actions }
                 { value: "all", label: "All", count: counts.all },
                 { value: "low", label: "Low stock", count: counts.low },
                 { value: "out", label: "Out of stock", count: counts.out },
+                { value: "soon", label: "Expiring ≤30d", count: counts.soon },
+                { value: "expired", label: "Expired", count: counts.expired },
               ]}
             />
-          </Toolbar>
+          </div>
         </div>
 
         {rows.length === 0 ? (
           stock.length === 0 && !loading ? (
             <EmptyState
               icon={PackageSearch}
-              title="No stock items yet"
+              title="No items yet"
               message="Add your first item to start tracking stock."
               action={
-                <button className="btn btn-primary" onClick={() => actions.openStockForm()}>
-                  <Plus size={16} /> Add stock item
+                <button className="btn btn-primary" onClick={() => actions.openItemForm()}>
+                  <Plus size={16} /> Add item
                 </button>
               }
             />
           ) : (
             <EmptyState
               icon={PackageSearch}
-              title={loading ? "Loading stock…" : "No matching items"}
-              message={loading ? null : "Try a different search or filter."}
+              title={loading ? "Loading stock…" : "No matching stock"}
+              message={loading ? null : "Try a different search, department or filter."}
             />
           )
         ) : (
@@ -109,70 +174,90 @@ export default function StockPage({ stock, loading, filter, setFilter, actions }
                     <th key={column.key} className={column.numeric ? "num" : ""}>
                       <button className="th-sort" onClick={() => toggleSort(column.key)}>
                         {column.label}
-                        {sort.key === column.key &&
-                          (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
+                        {sort.key === column.key && (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
                       </button>
                     </th>
                   ))}
-                  <th className="actions"><span className="sr-only">Actions</span></th>
+                  <th className="actions">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((item) => {
-                  const available = availableQuantity(item);
-                  const low = isLowStock(item);
-                  const out = Number(item.quantity) <= 0;
+                {rows.map((row) => {
+                  const noStock = row.id == null;
+                  const available = availableQuantity(row);
+                  const item = itemById.get(row.item_id);
                   return (
-                    <tr key={item.id} onClick={() => actions.openStockDetail(item)}>
+                    <tr key={row.id ?? `item-${row.item_id}`} onClick={() => openItem(row)}>
                       <td data-label="Item">
                         <div className="cell-item">
                           <strong>
-                            {item.item_code}
-                            {out ? (
+                            {row.item_code}
+                            {outItems.has(row.item_id) ? (
                               <span className="badge status-cancelled">Out</span>
-                            ) : low ? (
-                              <span className="badge badge-warning">Low</span>
+                            ) : lowItems.has(row.item_id) ? (
+                              <span className="badge badge-warning" title={`Item total ${formatNumber(item.quantity)} / min ${formatNumber(item.min_stock)}`}>
+                                Low
+                              </span>
                             ) : null}
                           </strong>
-                          <span>{item.item_name}</span>
+                          <span>{row.item_name}</span>
                         </div>
                       </td>
-                      <td data-label="Location">{item.location ?? <span className="muted">—</span>}</td>
-                      <td data-label="On hand" className="num">
-                        <span className="nowrap">
-                          <strong>{formatNumber(item.quantity)}</strong> <span className="muted">{item.unit}</span>
-                        </span>
-                      </td>
-                      <td data-label="Reserved" className="num">
-                        {Number(item.reserved_quantity) ? formatNumber(item.reserved_quantity) : <span className="muted">—</span>}
-                      </td>
-                      <td data-label="Available" className={`num ${available <= 0 ? "text-danger" : ""}`}>
-                        {formatNumber(available)}
-                      </td>
-                      <td data-label="Min" className="num muted">
-                        {Number(item.min_stock) ? formatNumber(item.min_stock) : "—"}
-                      </td>
+                      {noStock ? (
+                        <td data-label="Stock" colSpan={7} className="muted">
+                          No stock received yet
+                        </td>
+                      ) : (
+                        <>
+                          <td data-label="Department">{warehouseName(row.warehouse, warehouses)}</td>
+                          <td data-label="Lot">{row.lot_no || <span className="muted">—</span>}</td>
+                          <td data-label="Expiry">
+                            <ExpiryBadge date={row.expiry_date} />
+                          </td>
+                          <td data-label="Location">{row.location ?? <span className="muted">—</span>}</td>
+                          <td data-label="On hand" className="num">
+                            <span className="nowrap">
+                              <strong>{formatNumber(row.quantity)}</strong> <span className="muted">{row.unit}</span>
+                            </span>
+                          </td>
+                          <td data-label="Reserved" className="num">
+                            {Number(row.reserved_quantity) ? formatNumber(row.reserved_quantity) : <span className="muted">—</span>}
+                          </td>
+                          <td data-label="Available" className={`num ${available <= 0 ? "text-danger" : ""}`}>
+                            {formatNumber(available)}
+                          </td>
+                        </>
+                      )}
                       <td className="actions" onClick={(event) => event.stopPropagation()}>
                         <div className="row-actions">
-                          <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", item.id)}>
-                            <PackagePlus size={14} /> Receive
-                          </button>
-                          <button
-                            className="btn btn-sm btn-secondary"
-                            onClick={() => actions.openMovement("outgoing", item.id)}
-                            disabled={available <= 0}
-                          >
-                            <Truck size={14} /> Issue
-                          </button>
-                          <RowMenu
-                            label={`More actions for ${item.item_code}`}
-                            items={[
-                              { label: "Transfer location", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", item.id) },
-                              { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", item.id) },
-                              { label: "Edit item", icon: Pencil, onSelect: () => actions.openStockForm(item) },
-                              actions.canDelete && { label: "Delete item", icon: Trash2, danger: true, onSelect: () => actions.deleteStock(item) },
-                            ].filter(Boolean)}
-                          />
+                          {noStock ? (
+                            <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", { itemId: row.item_id })}>
+                              <PackagePlus size={14} /> Receive
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                className="btn btn-sm btn-secondary"
+                                onClick={() => actions.openMovement("outgoing", { stockId: row.id })}
+                                disabled={available <= 0}
+                              >
+                                <Truck size={14} /> Issue
+                              </button>
+                              <RowMenu
+                                label={`More actions for ${row.item_code} ${row.lot_no || ""}`}
+                                items={[
+                                  { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: row.item_id, warehouse: row.warehouse, lotNo: row.lot_no }) },
+                                  { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: row.id }) },
+                                  { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: row.id }) },
+                                  { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(row) },
+                                  { label: "Edit item", icon: Pencil, onSelect: () => actions.openItemForm(item) },
+                                  actions.canDelete && { label: "Delete lot", icon: Trash2, danger: true, onSelect: () => actions.deleteLot(row) },
+                                ].filter(Boolean)}
+                              />
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -184,7 +269,8 @@ export default function StockPage({ stock, loading, filter, setFilter, actions }
         )}
         {rows.length > 0 && (
           <div className="card-foot">
-            Showing {rows.length} of {stock.length} items · Click a row for details and history
+            Showing {rows.length} stock line{rows.length === 1 ? "" : "s"} · {items.length} items · Click a row for item details,
+            all lots and history
           </div>
         )}
       </Card>
