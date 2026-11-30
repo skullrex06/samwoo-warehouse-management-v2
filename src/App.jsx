@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   History,
   KeyRound,
   LogOut,
@@ -21,6 +22,7 @@ import { apiRequest } from "./api.js";
 import { isLowStock } from "./format.js";
 import { useAuth } from "./auth.jsx";
 import UsersPage, { initials } from "./pages/UsersPage.jsx";
+import CountsPage, { NewCountDrawer } from "./pages/CountsPage.jsx";
 import { ChangePasswordDrawer, UserFormDrawer } from "./components/UserDrawers.jsx";
 import { useFeedback } from "./components/Feedback.jsx";
 import MovementDrawer from "./components/MovementDrawer.jsx";
@@ -33,6 +35,7 @@ import MovementListPage from "./pages/MovementListPage.jsx";
 const routes = [
   { slug: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview", subtitle: "Warehouse overview at a glance" },
   { slug: "stock", label: "Stock", icon: Package, group: "Inventory", subtitle: "Items, quantities and locations", primary: { label: "Add item", run: (a) => a.openStockForm() } },
+  { slug: "counts", label: "Stock Count", icon: ClipboardCheck, group: "Inventory", subtitle: "Count physical stock and correct differences", primary: { label: "New count", run: (a) => a.openNewCount() } },
   { slug: "history", label: "Movement History", icon: History, group: "Inventory", subtitle: "Every stock change, newest first" },
   { slug: "incoming", label: "Incoming", icon: PackagePlus, group: "Operations", subtitle: "Goods received into the warehouse", primary: { label: "Receive stock", run: (a) => a.openMovement("incoming") } },
   { slug: "outgoing", label: "Outgoing", icon: Truck, group: "Operations", subtitle: "Orders reserved and dispatched to customers", primary: { label: "New outgoing", run: (a) => a.openMovement("outgoing") } },
@@ -121,6 +124,7 @@ export default function App() {
   const { notify, confirm } = useFeedback();
   const auth = useAuth();
   const [usersRefresh, setUsersRefresh] = useState(0);
+  const [countsRefresh, setCountsRefresh] = useState(0);
   const { stock, movements, loading, error, updatedAt, reload } = useLiveData();
   const [route, setRoute] = useState(readHash);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -174,6 +178,8 @@ export default function App() {
     openStockForm: (item) => setDrawer({ type: "stockForm", item }),
     openStockDetail: (item) => setDrawer({ type: "stockDetail", id: item.id }),
     openUserForm: (user) => setDrawer({ type: "userForm", user }),
+    openNewCount: () => setDrawer({ type: "newCount" }),
+    reload,
     canDelete: auth.isAdmin,
     dispatch: (m) => finishOrder(m, "dispatch"),
     cancel: (m) => finishOrder(m, "cancel"),
@@ -273,6 +279,9 @@ export default function App() {
         emptyAction={<button className="btn btn-primary" onClick={() => actions.openMovement("transfer")}><Plus size={16} /> New transfer</button>}
         exportName="transfers"
       />
+    ),
+    counts: (
+      <CountsPage params={route.params} isAdmin={auth.isAdmin} actions={actions} refreshKey={countsRefresh} />
     ),
     users: auth.isAdmin && (
       <UsersPage currentUser={auth.user} openUserForm={actions.openUserForm} refreshKey={usersRefresh} />
@@ -415,6 +424,17 @@ export default function App() {
         />
       )}
       {drawer?.type === "password" && <ChangePasswordDrawer onClose={closeDrawer} />}
+      {drawer?.type === "newCount" && (
+        <NewCountDrawer
+          stock={stock}
+          onClose={closeDrawer}
+          onCreated={(count) => {
+            setDrawer(null);
+            setCountsRefresh((n) => n + 1);
+            actions.navigate("counts", { id: count.id });
+          }}
+        />
+      )}
       {drawer?.type === "stockForm" && (
         <StockFormDrawer item={drawer.item} stock={stock} onClose={closeDrawer} onSaved={reload} />
       )}

@@ -13,6 +13,15 @@ import {
   updateUser,
 } from "./auth.js";
 import {
+  COUNT_SCHEMA,
+  listCounts,
+  createCount,
+  getCountDetail,
+  saveCountLines,
+  postCount,
+  cancelCount,
+} from "./counts.js";
+import {
   HttpError,
   ensureSchema,
   listMovements,
@@ -281,6 +290,14 @@ const routes = [
     updateStock(Number(params[0]), request, env, user)],
   ["DELETE", /^\/api\/stock\/(\d+)$/, "admin", ({ env, params }) => deleteStock(Number(params[0]), env)],
 
+  ["GET", /^\/api\/counts$/, "user", ({ env }) => listCounts(env)],
+  ["POST", /^\/api\/counts$/, "user", ({ env, request, user }) => created(createCount(env, request, user))],
+  ["GET", /^\/api\/counts\/(\d+)$/, "user", ({ env, params }) => getCountDetail(env, Number(params[0]))],
+  ["PUT", /^\/api\/counts\/(\d+)\/lines$/, "user", ({ env, request, user, params }) =>
+    saveCountLines(env, request, Number(params[0]), user)],
+  ["POST", /^\/api\/counts\/(\d+)\/post$/, "admin", ({ env, user, params }) => postCount(env, Number(params[0]), user)],
+  ["POST", /^\/api\/counts\/(\d+)\/cancel$/, "user", ({ env, user, params }) => cancelCount(env, Number(params[0]), user)],
+
   ["GET", /^\/api\/movements$/, "user", ({ env, url }) => listMovements(env, url)],
   ["POST", /^\/api\/movements\/incoming$/, "user", ({ env, request, user }) => created(createIncoming(env, request, user))],
   ["POST", /^\/api\/movements\/outgoing$/, "user", ({ env, request, user }) => created(createOutgoing(env, request, user))],
@@ -324,7 +341,7 @@ export default {
 
     const [, pattern, access, handler] = route;
     try {
-      await ensureSchema(env, AUTH_SCHEMA);
+      await ensureSchema(env, [...AUTH_SCHEMA, ...COUNT_SCHEMA]);
 
       let user = null;
       if (access !== "public") {

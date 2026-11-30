@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  Download,
   PackagePlus,
   PackageSearch,
   Pencil,
@@ -13,6 +14,20 @@ import {
 } from "lucide-react";
 import { availableQuantity, formatNumber, isLowStock } from "../format.js";
 import { Card, EmptyState, RowMenu, SearchInput, Segmented, Toolbar } from "../components/ui.jsx";
+import { downloadCsv } from "../csv.js";
+
+const csvColumns = [
+  ["Item Code", (i) => i.item_code],
+  ["Item Name", (i) => i.item_name],
+  ["Description", (i) => i.description],
+  ["Location", (i) => i.location],
+  ["Unit", (i) => i.unit],
+  ["On Hand", (i) => i.quantity],
+  ["Reserved", (i) => i.reserved_quantity],
+  ["Available", (i) => availableQuantity(i)],
+  ["Min Stock", (i) => i.min_stock],
+  ["Status", (i) => (Number(i.quantity) <= 0 ? "Out of stock" : isLowStock(i) ? "Low stock" : "OK")],
+];
 
 const columns = [
   { key: "item_code", label: "Item" },
@@ -78,6 +93,13 @@ export default function StockPage({ stock, loading, filter, setFilter, actions }
                 { value: "out", label: "Out of stock", count: counts.out },
               ]}
             />
+            <button
+              className="btn btn-secondary"
+              onClick={() => downloadCsv("stock", csvColumns, rows)}
+              disabled={rows.length === 0}
+            >
+              <Download size={15} /> Export CSV
+            </button>
           </Toolbar>
         </div>
 

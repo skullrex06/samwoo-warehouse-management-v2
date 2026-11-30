@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { formatDateTime, matchesSearch, movementTypeLabels, statusLabels } from "../format.js";
 import MovementTable from "../components/MovementTable.jsx";
+import { downloadCsv } from "../csv.js";
 import { Card, EmptyState, SearchInput, Segmented, Toolbar } from "../components/ui.jsx";
 
 const csvColumns = [
@@ -19,23 +20,9 @@ const csvColumns = [
   ["Reference", (m) => m.reference],
   ["Reason", (m) => m.reason],
   ["Notes", (m) => m.notes],
+  ["By", (m) => m.created_by],
+  ["Completed By", (m) => m.completed_by],
 ];
-
-function downloadCsv(rows, name) {
-  const escape = (value) => {
-    const text = value == null ? "" : String(value);
-    return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-  };
-  const csv = [
-    csvColumns.map(([label]) => label).join(","),
-    ...rows.map((m) => csvColumns.map(([, get]) => escape(get(m))).join(",")),
-  ].join("\n");
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([`﻿${csv}`], { type: "text/csv;charset=utf-8" }));
-  link.download = `${name}-${new Date().toISOString().slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(link.href);
-}
 
 // Generic list of movements for one module: search, segment filter, table, export.
 export default function MovementListPage({
@@ -79,7 +66,7 @@ export default function MovementListPage({
             {exportName && (
               <button
                 className="btn btn-secondary"
-                onClick={() => downloadCsv(rows, exportName)}
+                onClick={() => downloadCsv(exportName, csvColumns, rows)}
                 disabled={rows.length === 0}
               >
                 <Download size={15} /> Export CSV
