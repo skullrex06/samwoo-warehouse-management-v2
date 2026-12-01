@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Eye, EyeOff, Lock, WifiOff } from "lucide-react";
 import { useAuth } from "../auth.jsx";
 import { Spinner } from "../components/ui.jsx";
+import Logo from "../components/Logo.jsx";
 
 function PasswordInput({ value, onChange, autoComplete, placeholder }) {
   const [visible, setVisible] = useState(false);
@@ -62,7 +63,7 @@ export default function AuthScreen() {
     return (
       <div className="auth-page">
         <div className="auth-loading">
-          <div className="brand-mark">SW</div>
+          <Logo size={72} />
           <span className="spinner spinner-dark" />
         </div>
       </div>
@@ -86,9 +87,9 @@ export default function AuthScreen() {
     <div className="auth-page">
       <div className="auth-card">
         <div className="auth-brand">
-          <div className="brand-mark">SW</div>
+          <Logo size={48} />
           <div>
-            <strong>Samwoo</strong>
+            <strong>Samwoo Colorant</strong>
             <span>Warehouse Management</span>
           </div>
         </div>
@@ -147,7 +148,7 @@ export default function AuthScreen() {
           </button>
         </form>
       </div>
-      <p className="auth-foot">Samwoo Warehouse · Secure sign-in</p>
+      <p className="auth-foot">Samwoo Colorant · Secure sign-in</p>
     </div>
   );
 }

@@ -39,6 +39,7 @@ import StockDetailDrawer from "./components/StockDetailDrawer.jsx";
 import DashboardPage from "./pages/DashboardPage.jsx";
 import StockPage from "./pages/StockPage.jsx";
 import MovementListPage from "./pages/MovementListPage.jsx";
+import Logo from "./components/Logo.jsx";
 
 const routes = [
   { slug: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview", subtitle: "Warehouse overview at a glance" },
@@ -357,9 +358,9 @@ export default function App() {
     <div className="shell">
       <aside className={`sidebar ${menuOpen ? "open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark">SW</div>
+          <Logo size={38} />
           <div>
-            <strong>Samwoo</strong>
+            <strong>Samwoo Colorant</strong>
             <span>Warehouse Management</span>
           </div>
         </div>

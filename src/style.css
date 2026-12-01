@@ -3204,3 +3204,28 @@ a {
     height: 105px;
   }
 }
+
+/* Company logo */
+.logo {
+  display: block;
+  flex: none;
+  object-fit: contain;
+  user-select: none;
+}
+
+.auth-loading .logo {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@media print {
+  .doc-brand .logo {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
