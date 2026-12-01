@@ -4,7 +4,9 @@ import {
   ArrowDown,
   ArrowLeftRight,
   ArrowUp,
+  ChevronRight,
   Download,
+  MapPin,
   PackagePlus,
   PackageSearch,
   Pencil,
@@ -107,6 +109,26 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
 
   const openItem = (row) => actions.openStockDetail(row.item_id);
 
+  // Compact phone list: one row per material, summing the visible lots.
+  const compact = useMemo(() => {
+    const map = new Map();
+    for (const row of rows) {
+      let entry = map.get(row.item_id);
+      if (!entry) {
+        entry = { item_id: row.item_id, item_code: row.item_code, item_name: row.item_name, unit: row.unit, quantity: 0, lots: 0, locations: new Set(), expiry: null };
+        map.set(row.item_id, entry);
+      }
+      if (row.id != null) {
+        entry.quantity += Number(row.quantity) || 0;
+        entry.lots += 1;
+        if (row.location) entry.locations.add(row.location);
+        const status = expiryStatus(row.expiry_date);
+        if (status === "expired" || (status === "soon" && entry.expiry !== "expired")) entry.expiry = status;
+      }
+    }
+    return [...map.values()];
+  }, [rows]);
+
   return (
     <div className="page">
       <Card padded={false}>
@@ -166,7 +188,45 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
             />
           )
         ) : (
-          <div className="table-wrap">
+          <>
+          <ul className="stock-compact" aria-label="Stock by material">
+            {compact.map((entry) => {
+              const locations = [...entry.locations];
+              return (
+                <li key={entry.item_id}>
+                  <button type="button" onClick={() => actions.openStockDetail(entry.item_id)}>
+                    <span className="sc-main">
+                      <span className="sc-code">
+                        {entry.item_code}
+                        {outItems.has(entry.item_id) ? (
+                          <span className="badge status-cancelled">Out</span>
+                        ) : lowItems.has(entry.item_id) ? (
+                          <span className="badge badge-warning">Low</span>
+                        ) : null}
+                        {entry.expiry === "expired" ? (
+                          <span className="badge status-expired">Expired</span>
+                        ) : entry.expiry === "soon" ? (
+                          <span className="badge badge-warning">Expiring</span>
+                        ) : null}
+                      </span>
+                      <span className="sc-name">{entry.item_name}</span>
+                      <span className="sc-loc">
+                        <MapPin size={12} />
+                        {locations.length === 0 ? "No location" : locations.length <= 2 ? locations.join(", ") : `${locations.length} locations`}
+                        {entry.lots > 1 && <span className="sc-lots">· {entry.lots} lots</span>}
+                      </span>
+                    </span>
+                    <span className="sc-qty">
+                      <strong>{entry.lots ? formatNumber(entry.quantity) : "—"}</strong>
+                      <small>{entry.unit}</small>
+                    </span>
+                    <ChevronRight size={16} className="sc-chevron" />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="table-wrap stock-table-wrap">
             <table className="table table-responsive table-clickable">
               <thead>
                 <tr>
@@ -266,6 +326,7 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
               </tbody>
             </table>
           </div>
+          </>
         )}
         {rows.length > 0 && (
           <div className="card-foot">
