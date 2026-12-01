@@ -3229,3 +3229,12 @@ a {
     print-color-adjust: exact;
   }
 }
+
+/* Keep lot numbers and expiry on one line in wide tables */
+@media (min-width: 861px) {
+  .table td[data-label="Lot"],
+  .table td[data-label="Expiry"],
+  .table td[data-label="Lot / Expiry"] strong {
+    white-space: nowrap;
+  }
+}
