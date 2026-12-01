@@ -10,7 +10,11 @@ import { HttpError, dateOrNull, readJson, text } from "./db.js";
 
 const MAX_ROWS = 1000;
 
-export async function importStock(env, request, user, { dryRun = false } = {}) {
+// mode "import": admin bulk import (creates missing items, logs ADJUSTMENT).
+// mode "receive": goods receipt of several lines (e.g. from a scanned supplier
+// DO) for existing items only, logged as INCOMING with supplier & reference.
+export async function importStock(env, request, user, { dryRun = false, mode = "import" } = {}) {
+  const receiving = mode === "receive";
   const body = await readJson(request);
   const input = Array.isArray(body.rows) ? body.rows : [];
   if (!input.length) throw new HttpError(400, "Tiada baris untuk diimport.");
@@ -63,6 +67,8 @@ export async function importStock(env, request, user, { dryRun = false } = {}) {
     } catch (error) {
       fail(error.message);
     }
+    if (receiving && !(row.quantity > 0)) fail("Kuantiti mesti lebih daripada 0.");
+    if (receiving && !row.warehouse) fail("Sila pilih department.");
     const hasLot = row.warehouse || row.lot_no || row.expiry_date || row.location || row.quantity > 0;
     if (hasLot && !row.warehouse) fail("Department diperlukan untuk stok / lot.");
     return row;
@@ -94,7 +100,9 @@ export async function importStock(env, request, user, { dryRun = false } = {}) {
     const fail = (message) => errors.push({ row: row.line, error: message });
     const existing = itemByCode.get(key);
     row.item_status = existing ? "existing" : newItemFirstRow.has(key) ? "new (repeat)" : "new";
-    if (!existing) {
+    if (!existing && receiving) {
+      fail(`Item ${row.code} tidak wujud. Tambah item dahulu.`);
+    } else if (!existing) {
       if (!newItemFirstRow.has(key)) {
         newItemFirstRow.set(key, row);
         if (!row.name) fail("Item baharu memerlukan nama item.");
@@ -137,7 +145,12 @@ export async function importStock(env, request, user, { dryRun = false } = {}) {
     return { ok: errors.length === 0, errors, summary, preview, imported: false };
   }
 
-  const reference = `IMPORT-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}`;
+  const reference = receiving
+    ? text(body.reference)
+    : `IMPORT-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}`;
+  const movementType = receiving ? "INCOMING" : "ADJUSTMENT";
+  const party = receiving ? text(body.party) : null;
+  const notes = receiving ? text(body.notes) : "Import";
   const newItems = [...newItemFirstRow.values()].map((r) => ({
     code: r.code,
     name: r.name,
@@ -201,15 +214,15 @@ export async function importStock(env, request, user, { dryRun = false } = {}) {
       .prepare(
         `INSERT INTO stock_movements
            (movement_type, status, stock_id, item_code, item_name, unit, quantity, quantity_change,
-            to_location, reference, notes, completed_at, created_by, completed_by, warehouse, lot_no, expiry_date)
-         SELECT 'ADJUSTMENT', 'COMPLETED', l.id, i.item_code, i.item_name, i.unit, j.quantity, j.quantity,
-           l.location, ?, 'Import', datetime('now'), ?, ?, l.warehouse, NULLIF(l.lot_no, ''), l.expiry_date
+            to_location, reference, party, notes, completed_at, created_by, completed_by, warehouse, lot_no, expiry_date)
+         SELECT ?, 'COMPLETED', l.id, i.item_code, i.item_name, i.unit, j.quantity, j.quantity,
+           l.location, ?, ?, ?, datetime('now'), ?, ?, l.warehouse, NULLIF(l.lot_no, ''), l.expiry_date
          FROM (${lotsSource}) j
          JOIN items i ON UPPER(i.item_code) = j.code
          JOIN stock_lots l ON l.item_id = i.id AND l.warehouse = j.warehouse AND l.lot_no = j.lot_no
          WHERE j.quantity > 0`
       )
-      .bind(reference, user.name, user.name, lotsJson),
+      .bind(movementType, reference, party, notes, user.name, user.name, lotsJson),
     env.DB
       .prepare(
         `UPDATE stock_lots SET quantity = stock_lots.quantity + j.quantity, updated_at = datetime('now')

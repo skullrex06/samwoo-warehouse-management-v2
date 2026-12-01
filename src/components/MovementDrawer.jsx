@@ -11,6 +11,8 @@ import {
   warehouseName,
 } from "../format.js";
 import { movementKinds } from "../movementKinds.js";
+import { parseLabel } from "../ocrParse.js";
+import ScanButton from "./ScanButton.jsx";
 import Drawer from "./Drawer.jsx";
 import ItemPicker from "./ItemPicker.jsx";
 import { DepartmentSelect, itemOptions, lotOptions } from "./lots.jsx";
@@ -231,6 +233,29 @@ export default function MovementDrawer({ kind, stock, warehouses, initial = {}, 
 
         {incoming && (
           <>
+            <div className="scan-hint">
+              <ScanButton
+                label="Scan label"
+                className="btn btn-sm btn-secondary"
+                size={14}
+                onText={(text) => {
+                  const found = parseLabel(text, items);
+                  if (found.item && !item) setPickedId(found.item.id);
+                  if (found.lot_no) update("lot_no", found.lot_no);
+                  if (found.expiry_date) update("expiry_date", found.expiry_date);
+                  const parts = [
+                    found.item && !item ? `item ${found.item.item_code}` : null,
+                    found.lot_no ? `lot ${found.lot_no}` : null,
+                    found.expiry_date ? `expiry ${formatDate(found.expiry_date)}` : null,
+                  ].filter(Boolean);
+                  notify(
+                    parts.length ? `Read ${parts.join(", ")} from the label. Please check.` : "Couldn't find a lot no. or expiry date on the label.",
+                    parts.length ? "success" : "error"
+                  );
+                }}
+              />
+              <span className="muted small">Photo of the bag / drum label fills lot no. and expiry.</span>
+            </div>
             <div className="form-row">
               <label className="field">
                 <span className="field-label">Department *</span>

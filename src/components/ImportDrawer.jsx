@@ -1,7 +1,10 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CheckCircle2, Download, FileUp, Upload } from "lucide-react";
 import { apiRequest } from "../api.js";
-import { daysUntil, formatNumber, warehouseName } from "../format.js";
+import { buildItems, daysUntil, formatNumber, warehouseName } from "../format.js";
+import { parseStockList } from "../ocrParse.js";
+import ScanButton from "./ScanButton.jsx";
+import ScanLinesTable, { linesToRows, newScanLine } from "./ScanLinesTable.jsx";
 import { IMPORT_FIELDS, mapRows, parseCsv, templateCsv } from "../importCsv.js";
 import Drawer from "./Drawer.jsx";
 import { Spinner } from "./ui.jsx";
@@ -22,7 +25,10 @@ const statusText = {
   none: "—",
 };
 
-export default function ImportDrawer({ warehouses, onClose, onImported }) {
+export default function ImportDrawer({ warehouses, stock = [], onClose, onImported }) {
+  const items = useMemo(() => buildItems(stock), [stock]);
+  const [scanLines, setScanLines] = useState(null);
+  const [scanText, setScanText] = useState("");
   const { notify } = useFeedback();
   const fileRef = useRef(null);
   const [fileName, setFileName] = useState("");
@@ -36,13 +42,34 @@ export default function ImportDrawer({ warehouses, onClose, onImported }) {
     if (!file) return;
     setError("");
     setPreview(null);
+    setScanLines(null);
     setFileName(file.name);
     if (!/\.(csv|txt)$/i.test(file.name)) {
       setParsed(null);
       setError("Please upload a .csv file. In Excel: File → Save As → CSV UTF-8.");
       return;
     }
-    const result = mapRows(parseCsv(await file.text()));
+    await checkRows(mapRows(parseCsv(await file.text())));
+  }
+
+  function applyScan(text) {
+    const { rows } = parseStockList(text, items, warehouses);
+    setScanText(text);
+    setScanLines(rows.map((r) => newScanLine(r)));
+    setPreview(null);
+    setParsed(null);
+    setFileName("");
+    setError(rows.length ? "" : "No known items found in the photo. Add rows by hand or check the item codes.");
+  }
+
+  async function checkScanLines() {
+    const rows = linesToRows(scanLines, items).map((r) => ({ ...r, quantity: r.quantity ?? "" }));
+    await checkRows({ rows, mapped: [], unknown: [], missing: [] });
+  }
+
+  async function checkRows(result) {
+    setError("");
+    setPreview(null);
     setParsed(result);
     if (result.missing.length) {
       setError(`Missing required column: ${result.missing.join(", ")}. Use the template headers.`);
@@ -154,6 +181,35 @@ export default function ImportDrawer({ warehouses, onClose, onImported }) {
             }}
           />
         </label>
+
+        <div className="scan-hint">
+          <ScanButton label="Scan paper list" className="btn btn-sm btn-secondary" size={14} onText={applyScan} />
+          <span className="muted small">
+            No spreadsheet? Photograph a printed or handwritten stock list; it becomes rows you can check and correct.
+          </span>
+        </div>
+
+        {scanLines && (
+          <div className="scan-block">
+            <h4 className="form-section">Rows from photo</h4>
+            <ScanLinesTable
+              lines={scanLines}
+              setLines={setScanLines}
+              items={items}
+              warehouses={warehouses}
+              showQuantityRequired={false}
+            />
+            <button type="button" className="btn btn-primary btn-sm" onClick={checkScanLines} disabled={!scanLines.length || busy}>
+              Check rows
+            </button>
+            {scanText && (
+              <details className="field-help">
+                <summary>Text read from the photo</summary>
+                <pre className="ocr-text">{scanText}</pre>
+              </details>
+            )}
+          </div>
+        )}
 
         <details className="field-help">
           <summary>Column guide</summary>
