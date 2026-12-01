@@ -29,7 +29,8 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
   const items = useMemo(() => buildItems(stock), [stock]);
   const [scanLines, setScanLines] = useState(null);
   const [scanText, setScanText] = useState("");
-  const { notify } = useFeedback();
+  const [replace, setReplace] = useState(false);
+  const { notify, confirm } = useFeedback();
   const fileRef = useRef(null);
   const [fileName, setFileName] = useState("");
   const [parsed, setParsed] = useState(null); // { rows, mapped, unknown, missing }
@@ -67,7 +68,7 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
     await checkRows({ rows, mapped: [], unknown: [], missing: [] });
   }
 
-  async function checkRows(result) {
+  async function checkRows(result, replaceAll = replace) {
     setError("");
     setPreview(null);
     setParsed(result);
@@ -85,7 +86,9 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
     }
     setBusy(true);
     try {
-      setPreview(await apiRequest("/api/import/preview", { method: "POST", body: { rows: result.rows } }));
+      setPreview(
+        await apiRequest("/api/import/preview", { method: "POST", body: { rows: result.rows, replace: replaceAll } })
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -93,17 +96,41 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
     }
   }
 
+  function toggleReplace(next) {
+    setReplace(next);
+    if (parsed?.rows?.length) checkRows(parsed, next);
+  }
+
   async function runImport() {
+    if (replace) {
+      const wipe = preview.summary.replace ?? {};
+      const ok = await confirm({
+        title: "Delete all stock data and replace it?",
+        message:
+          `This permanently deletes ${formatNumber(wipe.items ?? 0)} items, ${formatNumber(wipe.lots ?? 0)} stock lines, ` +
+          `${formatNumber(wipe.movements ?? 0)} movement history records, ${formatNumber(wipe.counts ?? 0)} stock counts` +
+          `${wipe.pending ? ` and ${formatNumber(wipe.pending)} pending outgoing orders` : ""}, ` +
+          `then imports ${formatNumber(preview.summary.rows)} rows from this file. User accounts are kept. This can't be undone.`,
+        confirmLabel: "Delete & import",
+        tone: "danger",
+        requireText: "REPLACE",
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     setError("");
     try {
-      const result = await apiRequest("/api/import", { method: "POST", body: { rows: parsed.rows } });
+      const result = await apiRequest("/api/import", { method: "POST", body: { rows: parsed.rows, replace } });
       if (!result.imported) {
         setPreview(result);
         setBusy(false);
         return;
       }
-      notify(`Imported ${result.summary.rows} rows (${result.reference}).`);
+      notify(
+        replace
+          ? `Old stock data deleted. Imported ${result.summary.rows} rows (${result.reference}).`
+          : `Imported ${result.summary.rows} rows (${result.reference}).`
+      );
       onImported();
       onClose();
     } catch (err) {
@@ -129,9 +156,14 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary" disabled={!canImport} onClick={runImport}>
+          <button
+            type="button"
+            className={`btn ${replace ? "btn-danger" : "btn-primary"}`}
+            disabled={!canImport}
+            onClick={runImport}
+          >
             {busy && preview ? <Spinner /> : <Upload size={15} />}
-            {preview?.ok ? `Import ${preview.summary.rows} rows` : "Import"}
+            {preview?.ok ? `${replace ? "Replace & import" : "Import"} ${preview.summary.rows} rows` : replace ? "Replace & import" : "Import"}
           </button>
         </>
       }
@@ -227,8 +259,27 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
         {error && <div className="alert alert-error">{error}</div>}
         {busy && !preview && <p className="muted small"><Spinner /> Checking file…</p>}
 
+        <label className={`switch-row replace-row ${replace ? "active" : ""}`}>
+          <input type="checkbox" checked={replace} onChange={(e) => toggleReplace(e.target.checked)} />
+          <span>
+            <strong>Replace all existing stock</strong>
+            <small>
+              Delete every item, stock line, movement record, stock count and pending order first, so this file becomes the
+              whole inventory. User accounts and departments are kept. Use this for a fresh start.
+            </small>
+          </span>
+        </label>
+
         {preview && (
           <>
+            {replace && preview.summary.replace && (
+              <div className="alert alert-error">
+                <strong>Will be deleted first:</strong> {formatNumber(preview.summary.replace.items)} items,{" "}
+                {formatNumber(preview.summary.replace.lots)} stock lines, {formatNumber(preview.summary.replace.movements)} movement
+                records, {formatNumber(preview.summary.replace.counts)} stock counts
+                {preview.summary.replace.pending ? `, ${formatNumber(preview.summary.replace.pending)} pending orders` : ""}.
+              </div>
+            )}
             <div className="import-summary">
               <div><span>Rows</span><strong>{formatNumber(preview.summary.rows)}</strong></div>
               <div><span>New items</span><strong>{formatNumber(preview.summary.new_items)}</strong></div>
@@ -246,7 +297,7 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
               </div>
             )}
             <div className="table-wrap import-table">
-              <table className="table">
+              <table className="table table-responsive">
                 <thead>
                   <tr>
                     <th>Row</th>
@@ -259,20 +310,22 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
                   </tr>
                 </thead>
                 <tbody>
-                  {preview.preview.map((row, i) => {
+                  {[...preview.preview.map((row, i) => [row, i])]
+                    .sort(([a], [b]) => Number(errorsByRow.has(b.row)) - Number(errorsByRow.has(a.row)))
+                    .map(([row, i]) => {
                     const rowErrors = errorsByRow.get(row.row);
                     const source = parsed.rows[i] ?? {};
                     return (
                       <tr key={row.row} className={rowErrors ? "row-error" : ""}>
-                        <td className="muted">{row.row + 1}</td>
-                        <td>
+                        <td data-label="Row" className="muted">{row.row + 1}</td>
+                        <td data-label="Item">
                           <div className="cell-item">
                             <strong>{row.item_code || "—"}</strong>
                             <span>{statusText[row.item_status] ?? ""} item</span>
                           </div>
                         </td>
-                        <td>{row.warehouse ? warehouseName(row.warehouse, warehouses) : <span className="muted">—</span>}</td>
-                        <td>
+                        <td data-label="Department">{row.warehouse ? warehouseName(row.warehouse, warehouses) : <span className="muted">—</span>}</td>
+                        <td data-label="Lot">
                           {row.warehouse ? (
                             <div className="cell-item">
                               <strong>{row.lot_no || "No lot"}</strong>
@@ -282,9 +335,9 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
                             <span className="muted">—</span>
                           )}
                         </td>
-                        <td>{source.expiry_date || <span className="muted">—</span>}</td>
-                        <td className="num">{row.quantity ? `+${formatNumber(row.quantity)}` : <span className="muted">—</span>}</td>
-                        <td className="wrap">
+                        <td data-label="Expiry">{source.expiry_date || <span className="muted">—</span>}</td>
+                        <td data-label="Qty" className="num">{row.quantity ? `+${formatNumber(row.quantity)}` : <span className="muted">—</span>}</td>
+                        <td data-label="Result" className="wrap">
                           {rowErrors ? (
                             <span className="text-danger">{rowErrors.join(" ")}</span>
                           ) : source.expiry_date && daysUntil(source.expiry_date) < 0 ? (

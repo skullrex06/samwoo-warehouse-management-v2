@@ -3229,3 +3229,142 @@ a {
     print-color-adjust: exact;
   }
 }
+
+/* Keep lot numbers and expiry on one line in wide tables */
+@media (min-width: 861px) {
+  .table td[data-label="Lot"],
+  .table td[data-label="Expiry"],
+  .table td[data-label="Lot / Expiry"] strong {
+    white-space: nowrap;
+  }
+}
+
+/* Replace-all import option */
+.replace-row {
+  border-color: #fecaca;
+}
+
+.replace-row.active {
+  border-color: var(--danger-solid);
+  background: var(--danger-bg);
+}
+
+.replace-row input {
+  accent-color: var(--danger-solid);
+}
+
+.replace-row.active strong {
+  color: var(--danger);
+}
+
+.dialog-confirm-field {
+  margin-top: 14px;
+}
+
+.dialog-confirm-field input {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+/* Compact stock list for phones (one row per material) */
+.stock-compact {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stock-compact li + li {
+  border-top: 1px solid var(--border);
+}
+
+.stock-compact button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  border: none;
+  background: var(--surface);
+  text-align: left;
+}
+
+.stock-compact button:active {
+  background: var(--surface-muted);
+}
+
+.sc-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sc-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.sc-code .badge {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.sc-name {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-loc {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sc-lots {
+  color: var(--text-3);
+}
+
+.sc-qty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-qty strong {
+  font-size: 16px;
+}
+
+.sc-qty small {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.sc-chevron {
+  flex: none;
+  color: var(--text-3);
+}
+
+@media (max-width: 860px) {
+  .stock-compact {
+    display: block;
+  }
+
+  .stock-table-wrap {
+    display: none;
+  }
+}

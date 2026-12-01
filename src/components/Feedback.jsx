@@ -56,11 +56,14 @@ export function FeedbackProvider({ children }) {
   );
 }
 
-function ConfirmDialog({ title, message, confirmLabel = "Confirm", tone = "primary", onClose }) {
+function ConfirmDialog({ title, message, confirmLabel = "Confirm", tone = "primary", requireText, onClose }) {
   const confirmRef = useRef(null);
+  const inputRef = useRef(null);
+  const [typed, setTyped] = useState("");
+  const ready = !requireText || typed.trim().toUpperCase() === requireText.toUpperCase();
 
   useEffect(() => {
-    confirmRef.current?.focus();
+    (requireText ? inputRef : confirmRef).current?.focus();
     const onKey = (event) => event.key === "Escape" && onClose(false);
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -80,6 +83,22 @@ function ConfirmDialog({ title, message, confirmLabel = "Confirm", tone = "prima
         </div>
         <h2 id="dialog-title">{title}</h2>
         {message && <p>{message}</p>}
+        {requireText && (
+          <label className="field dialog-confirm-field">
+            <span className="field-label">
+              Type <strong>{requireText}</strong> to confirm
+            </span>
+            <input
+              ref={inputRef}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && ready && onClose(true)}
+              autoCapitalize="characters"
+              autoComplete="off"
+              spellCheck="false"
+            />
+          </label>
+        )}
         <div className="dialog-actions">
           <button className="btn btn-secondary" onClick={() => onClose(false)}>
             Back
@@ -88,6 +107,7 @@ function ConfirmDialog({ title, message, confirmLabel = "Confirm", tone = "prima
             ref={confirmRef}
             className={`btn ${tone === "danger" ? "btn-danger" : "btn-primary"}`}
             onClick={() => onClose(true)}
+            disabled={!ready}
           >
             {confirmLabel}
           </button>
