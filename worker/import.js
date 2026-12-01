@@ -109,7 +109,10 @@ export async function importStock(env, request, user, { dryRun = false, mode = "
         if (!row.unit) fail("Item baharu memerlukan unit.");
       }
     } else if (row.unit && existing.unit.toUpperCase() !== row.unit.toUpperCase()) {
-      fail(`Unit "${row.unit}" berbeza daripada unit item sedia ada (${existing.unit}).`);
+      fail(
+        `Item ${existing.item_code} sudah wujud dengan unit "${existing.unit}", tetapi fail guna "${row.unit}". ` +
+          `Betulkan unit item (Stock → Edit item) atau unit dalam fail.`
+      );
     }
     if (!row.warehouse) {
       row.lot_status = "none";

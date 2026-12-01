@@ -246,7 +246,7 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
               </div>
             )}
             <div className="table-wrap import-table">
-              <table className="table">
+              <table className="table table-responsive">
                 <thead>
                   <tr>
                     <th>Row</th>
@@ -259,20 +259,22 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
                   </tr>
                 </thead>
                 <tbody>
-                  {preview.preview.map((row, i) => {
+                  {[...preview.preview.map((row, i) => [row, i])]
+                    .sort(([a], [b]) => Number(errorsByRow.has(b.row)) - Number(errorsByRow.has(a.row)))
+                    .map(([row, i]) => {
                     const rowErrors = errorsByRow.get(row.row);
                     const source = parsed.rows[i] ?? {};
                     return (
                       <tr key={row.row} className={rowErrors ? "row-error" : ""}>
-                        <td className="muted">{row.row + 1}</td>
-                        <td>
+                        <td data-label="Row" className="muted">{row.row + 1}</td>
+                        <td data-label="Item">
                           <div className="cell-item">
                             <strong>{row.item_code || "—"}</strong>
                             <span>{statusText[row.item_status] ?? ""} item</span>
                           </div>
                         </td>
-                        <td>{row.warehouse ? warehouseName(row.warehouse, warehouses) : <span className="muted">—</span>}</td>
-                        <td>
+                        <td data-label="Department">{row.warehouse ? warehouseName(row.warehouse, warehouses) : <span className="muted">—</span>}</td>
+                        <td data-label="Lot">
                           {row.warehouse ? (
                             <div className="cell-item">
                               <strong>{row.lot_no || "No lot"}</strong>
@@ -282,9 +284,9 @@ export default function ImportDrawer({ warehouses, stock = [], onClose, onImport
                             <span className="muted">—</span>
                           )}
                         </td>
-                        <td>{source.expiry_date || <span className="muted">—</span>}</td>
-                        <td className="num">{row.quantity ? `+${formatNumber(row.quantity)}` : <span className="muted">—</span>}</td>
-                        <td className="wrap">
+                        <td data-label="Expiry">{source.expiry_date || <span className="muted">—</span>}</td>
+                        <td data-label="Qty" className="num">{row.quantity ? `+${formatNumber(row.quantity)}` : <span className="muted">—</span>}</td>
+                        <td data-label="Result" className="wrap">
                           {rowErrors ? (
                             <span className="text-danger">{rowErrors.join(" ")}</span>
                           ) : source.expiry_date && daysUntil(source.expiry_date) < 0 ? (
