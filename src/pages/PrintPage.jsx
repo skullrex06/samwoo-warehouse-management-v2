@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Printer, X } from "lucide-react";
 import { documentKey, formatDate, formatDateTime, formatNumber, groupDocuments, warehouseName } from "../format.js";
+import Logo from "../components/Logo.jsx";
 
 const TYPES = {
   do: {
@@ -79,7 +80,7 @@ export default function PrintPage({ params, movements, warehouses, loading }) {
       <article className="print-sheet">
         <header className="doc-header">
           <div className="doc-brand">
-            <div className="brand-mark">SW</div>
+            <Logo size={52} />
             <div>
               <strong>SAMWOO</strong>
               <span>Warehouse Management</span>
