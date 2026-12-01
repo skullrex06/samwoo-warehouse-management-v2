@@ -3238,3 +3238,30 @@ a {
     white-space: nowrap;
   }
 }
+
+/* Replace-all import option */
+.replace-row {
+  border-color: #fecaca;
+}
+
+.replace-row.active {
+  border-color: var(--danger-solid);
+  background: var(--danger-bg);
+}
+
+.replace-row input {
+  accent-color: var(--danger-solid);
+}
+
+.replace-row.active strong {
+  color: var(--danger);
+}
+
+.dialog-confirm-field {
+  margin-top: 14px;
+}
+
+.dialog-confirm-field input {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}

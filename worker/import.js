@@ -74,8 +74,13 @@ export async function importStock(env, request, user, { dryRun = false, mode = "
     return row;
   });
 
+  // "Replace all": the file becomes the whole inventory. Existing items, lots,
+  // movement history and counts are deleted in the same transaction, so the
+  // file is validated as if the database were empty.
+  const replacing = !receiving && body.replace === true;
+
   // Existing items and lots referenced by the file.
-  const codes = [...new Set(rows.filter((r) => r.code).map((r) => r.code.toUpperCase()))];
+  const codes = replacing ? [] : [...new Set(rows.filter((r) => r.code).map((r) => r.code.toUpperCase()))];
   const { results: existingItems } = await env.DB
     .prepare("SELECT id, item_code, unit FROM items WHERE UPPER(item_code) IN (SELECT value FROM json_each(?))")
     .bind(JSON.stringify(codes))
@@ -134,6 +139,16 @@ export async function importStock(env, request, user, { dryRun = false, mode = "
     new_lots: new Set(rows.filter((r) => r.lot_status === "new").map((r) => `${r.code.toUpperCase()}|${r.warehouse}|${r.lot_no}`)).size,
     quantity_rows: rows.filter((r) => r.quantity > 0).length,
   };
+  if (replacing) {
+    const counts = await env.DB
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM items) AS items, (SELECT COUNT(*) FROM stock_lots) AS lots,
+           (SELECT COUNT(*) FROM stock_movements) AS movements, (SELECT COUNT(*) FROM stock_counts) AS counts,
+           (SELECT COUNT(*) FROM stock_movements WHERE movement_type = 'OUTGOING' AND status = 'PENDING') AS pending`
+      )
+      .first();
+    summary.replace = counts;
+  }
   const preview = rows.map((r) => ({
     row: r.line,
     item_code: r.code,
@@ -187,7 +202,18 @@ export async function importStock(env, request, user, { dryRun = false, mode = "
       json_extract(value, '$.location') AS location, json_extract(value, '$.quantity') AS quantity
     FROM json_each(?)`;
 
+  const wipe = replacing
+    ? [
+        "DELETE FROM stock_count_lines",
+        "DELETE FROM stock_counts",
+        "DELETE FROM stock_movements",
+        "DELETE FROM stock_lots",
+        "DELETE FROM items",
+        "DROP TABLE IF EXISTS stock_legacy",
+      ].map((sql) => env.DB.prepare(sql))
+    : [];
   await env.DB.batch([
+    ...wipe,
     env.DB
       .prepare(
         `INSERT OR IGNORE INTO items (item_code, item_name, unit, description, min_stock)
