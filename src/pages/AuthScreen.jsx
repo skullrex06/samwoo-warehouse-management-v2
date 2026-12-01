@@ -89,7 +89,7 @@ export default function AuthScreen() {
         <div className="auth-brand">
           <Logo size={48} />
           <div>
-            <strong>Samwoo</strong>
+            <strong>Samwoo Colorant</strong>
             <span>Warehouse Management</span>
           </div>
         </div>
@@ -148,7 +148,7 @@ export default function AuthScreen() {
           </button>
         </form>
       </div>
-      <p className="auth-foot">Samwoo Warehouse · Secure sign-in</p>
+      <p className="auth-foot">Samwoo Colorant · Secure sign-in</p>
     </div>
   );
 }

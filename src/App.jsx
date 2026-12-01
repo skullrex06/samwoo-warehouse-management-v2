@@ -360,7 +360,7 @@ export default function App() {
         <div className="brand">
           <Logo size={38} />
           <div>
-            <strong>Samwoo</strong>
+            <strong>Samwoo Colorant</strong>
             <span>Warehouse Management</span>
           </div>
         </div>

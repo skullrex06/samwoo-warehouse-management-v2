@@ -82,7 +82,7 @@ export default function PrintPage({ params, movements, warehouses, loading }) {
           <div className="doc-brand">
             <Logo size={52} />
             <div>
-              <strong>SAMWOO</strong>
+              <strong>SAMWOO COLORANT</strong>
               <span>Warehouse Management</span>
             </div>
           </div>
@@ -179,7 +179,7 @@ export default function PrintPage({ params, movements, warehouses, loading }) {
         </section>
 
         <footer className="doc-footer">
-          Printed {formatDateTime(new Date().toISOString().slice(0, 19).replace("T", " "))} · Samwoo Warehouse Management
+          Printed {formatDateTime(new Date().toISOString().slice(0, 19).replace("T", " "))} · Samwoo Colorant Warehouse Management
         </footer>
       </article>
     </div>
