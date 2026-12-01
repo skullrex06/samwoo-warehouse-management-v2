@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { apiRequest } from "../api.js";
-import { realLots, warehouseName } from "../format.js";
+import { formatDate, realLots, warehouseName } from "../format.js";
+import { parseLabel } from "../ocrParse.js";
+import ScanButton from "./ScanButton.jsx";
 import Drawer from "./Drawer.jsx";
 import { Spinner } from "./ui.jsx";
 import { useFeedback } from "./Feedback.jsx";
@@ -73,6 +75,27 @@ export default function LotFormDrawer({ lot, stock, warehouses, onClose, onSaved
       }
     >
       <form id="lot-form" className="form" onSubmit={submit} noValidate>
+        <div className="scan-hint">
+          <ScanButton
+            label="Scan label"
+            className="btn btn-sm btn-secondary"
+            size={14}
+            onText={(text) => {
+              const found = parseLabel(text);
+              setForm((current) => ({
+                ...current,
+                lot_no: found.lot_no ?? current.lot_no,
+                expiry_date: found.expiry_date ?? current.expiry_date,
+              }));
+              const parts = [found.lot_no && `lot ${found.lot_no}`, found.expiry_date && `expiry ${formatDate(found.expiry_date)}`].filter(Boolean);
+              notify(
+                parts.length ? `Read ${parts.join(", ")} from the label. Please check.` : "Couldn't find a lot no. or expiry date on the label.",
+                parts.length ? "success" : "error"
+              );
+            }}
+          />
+          <span className="muted small">Fill lot no. and expiry from a label photo.</span>
+        </div>
         <div className="form-row">
           <label className="field">
             <span className="field-label">Lot no.</span>

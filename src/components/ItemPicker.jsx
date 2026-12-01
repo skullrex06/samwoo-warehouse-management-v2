@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
 
 // Searchable picker with keyboard navigation.
@@ -9,6 +9,12 @@ export default function ItemPicker({ options, value, onChange, invalid, placehol
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
+
+  // Close the list when a value is set from outside (e.g. by a label scan).
+  const selectedId = selected?.id;
+  useEffect(() => {
+    if (selectedId != null) setOpen(false);
+  }, [selectedId]);
 
   const results = useMemo(() => {
     const term = query.trim().toLowerCase();

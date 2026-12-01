@@ -16,6 +16,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  ScanLine,
   Truck,
   XCircle,
 } from "lucide-react";
@@ -31,6 +32,7 @@ import ItemFormDrawer from "./components/ItemFormDrawer.jsx";
 import LotFormDrawer from "./components/LotFormDrawer.jsx";
 import ImportDrawer from "./components/ImportDrawer.jsx";
 import OutgoingDrawer from "./components/OutgoingDrawer.jsx";
+import ScanReceiveDrawer from "./components/ScanReceiveDrawer.jsx";
 import OutgoingPage from "./pages/OutgoingPage.jsx";
 import PrintPage from "./pages/PrintPage.jsx";
 import StockDetailDrawer from "./components/StockDetailDrawer.jsx";
@@ -204,6 +206,7 @@ export default function App() {
     openItemForm: (item) => setDrawer({ type: "itemForm", item }),
     openLotForm: (lot) => setDrawer({ type: "lotForm", lot }),
     openImport: () => setDrawer({ type: "import" }),
+    openScanReceive: () => setDrawer({ type: "scanReceive" }),
     openStockDetail: (itemId) => setDrawer({ type: "stockDetail", itemId }),
     openUserForm: (user) => setDrawer({ type: "userForm", user }),
     openNewCount: () => setDrawer({ type: "newCount" }),
@@ -278,6 +281,11 @@ export default function App() {
         {...shared}
         key="incoming"
         types={["INCOMING"]}
+        toolbarActions={
+          <button className="btn btn-secondary" onClick={() => actions.openScanReceive()}>
+            <ScanLine size={15} /> Scan supplier DO
+          </button>
+        }
         columns={["date", "item", "lot", "quantity", "dept", "supplier", "reference", "to", "by"]}
         renderActions={(m) => (
           <button
@@ -489,8 +497,11 @@ export default function App() {
       {drawer?.type === "itemForm" && (
         <ItemFormDrawer item={drawer.item} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />
       )}
+      {drawer?.type === "scanReceive" && (
+        <ScanReceiveDrawer stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />
+      )}
       {drawer?.type === "import" && (
-        <ImportDrawer warehouses={warehouses} onClose={closeDrawer} onImported={reload} />
+        <ImportDrawer warehouses={warehouses} stock={stock} onClose={closeDrawer} onImported={reload} />
       )}
       {drawer?.type === "lotForm" && (
         <LotFormDrawer lot={drawer.lot} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />

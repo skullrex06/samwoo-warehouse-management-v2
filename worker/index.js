@@ -92,6 +92,10 @@ const routes = [
 
   ["POST", /^\/api\/import\/preview$/, "admin", ({ env, request, user }) => importStock(env, request, user, { dryRun: true })],
   ["POST", /^\/api\/import$/, "admin", ({ env, request, user }) => importStock(env, request, user)],
+  ["POST", /^\/api\/movements\/incoming-batch\/preview$/, "user", ({ env, request, user }) =>
+    importStock(env, request, user, { dryRun: true, mode: "receive" })],
+  ["POST", /^\/api\/movements\/incoming-batch$/, "user", ({ env, request, user }) =>
+    importStock(env, request, user, { mode: "receive" })],
 
   ["GET", /^\/api\/stock$/, "user", ({ env }) => listStock(env)],
   ["PUT", /^\/api\/stock\/(\d+)$/, "user", ({ env, request, user, params }) => updateLot(env, request, id(params), user)],

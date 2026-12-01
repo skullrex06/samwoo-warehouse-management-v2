@@ -44,6 +44,7 @@ export default function MovementListPage({
   emptyMessage,
   emptyAction,
   exportName,
+  toolbarActions,
 }) {
   const [search, setSearch] = useState("");
   const [segment, setSegment] = useState(defaultSegment ?? segments?.[0]?.value);
@@ -81,15 +82,18 @@ export default function MovementListPage({
                 }))}
               />
             )}
-            {exportName && (
+            {(exportName || toolbarActions) && (
               <div className="toolbar-end">
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => downloadCsv(exportName, csvColumnsFor(warehouses), rows)}
-                  disabled={rows.length === 0}
-                >
-                  <Download size={15} /> Export CSV
-                </button>
+                {toolbarActions}
+                {exportName && (
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => downloadCsv(exportName, csvColumnsFor(warehouses), rows)}
+                    disabled={rows.length === 0}
+                  >
+                    <Download size={15} /> Export CSV
+                  </button>
+                )}
               </div>
             )}
           </Toolbar>

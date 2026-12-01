@@ -3037,3 +3037,170 @@ a {
     print-color-adjust: exact;
   }
 }
+
+/* ==========================================================================
+   OCR scanning
+   ========================================================================== */
+.scan-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--primary-soft);
+}
+
+.scan-hint .spinner-dark,
+.scan-top .spinner-dark {
+  width: 14px;
+  height: 14px;
+}
+
+.btn-primary .spinner-dark {
+  border-color: rgb(255 255 255 / 35%);
+  border-top-color: #fff;
+}
+
+.scan-top {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.scan-top-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.scan-preview {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 120px;
+  height: 150px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  color: var(--text-3);
+  overflow: hidden;
+}
+
+.scan-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scan-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scan-line {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 32px;
+  gap: 10px;
+  align-items: start;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+}
+
+.scan-line.has-error {
+  border-color: #fca5a5;
+  background: var(--danger-bg);
+}
+
+.scan-line-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+
+.scan-line-fields select,
+.scan-line-fields > input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.scan-line-fields select.needs-value {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+}
+
+.scan-qty {
+  min-height: 36px;
+}
+
+.scan-qty input {
+  min-height: 34px;
+  font-size: 13px;
+}
+
+.scan-raw,
+.scan-line-fields .field-error {
+  grid-column: 1 / -1;
+}
+
+.scan-raw {
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scan-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.scan-block .scan-lines {
+  align-self: stretch;
+}
+
+.ocr-text {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 760px) {
+  .scan-line-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .scan-line-fields select:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .scan-top {
+    align-items: flex-start;
+  }
+
+  .scan-preview {
+    width: 84px;
+    height: 105px;
+  }
+}
