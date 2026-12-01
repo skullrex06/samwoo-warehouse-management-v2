@@ -7,6 +7,9 @@ import {
   ClipboardCheck,
   History,
   KeyRound,
+  Monitor,
+  Moon,
+  Sun,
   LogOut,
   Users,
   LayoutDashboard,
@@ -40,6 +43,7 @@ import DashboardPage from "./pages/DashboardPage.jsx";
 import StockPage from "./pages/StockPage.jsx";
 import MovementListPage from "./pages/MovementListPage.jsx";
 import Logo from "./components/Logo.jsx";
+import { getThemePreference, resolveTheme, setThemePreference } from "./theme.js";
 
 const routes = [
   { slug: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview", subtitle: "Warehouse overview at a glance" },
@@ -54,7 +58,21 @@ const routes = [
 ];
 const groups = ["Overview", "Inventory", "Operations", "Admin"];
 
-function UserMenu({ user, onChangePassword, onSignOut }) {
+function ThemeToggle({ theme, onChange }) {
+  const dark = theme === "dark";
+  return (
+    <button
+      className="icon-btn theme-toggle"
+      onClick={() => onChange(dark ? "light" : "dark")}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+      title={dark ? "Light mode" : "Dark mode"}
+    >
+      {dark ? <Sun size={19} /> : <Moon size={19} />}
+    </button>
+  );
+}
+
+function UserMenu({ user, onChangePassword, onSignOut, themePref, onTheme }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
 
@@ -79,6 +97,15 @@ function UserMenu({ user, onChangePassword, onSignOut }) {
               @{user.username} · {user.role === "ADMIN" ? "Admin" : "Staff"}
             </span>
           </div>
+          <button
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onTheme("system");
+            }}
+          >
+            <Monitor size={15} /> {themePref === "system" ? "Following device theme ✓" : "Follow device theme"}
+          </button>
           <button role="menuitem" onClick={() => { setOpen(false); onChangePassword(); }}>
             <KeyRound size={15} /> Change password
           </button>
@@ -138,6 +165,17 @@ export default function App() {
   const { notify, confirm } = useFeedback();
   const auth = useAuth();
   const [usersRefresh, setUsersRefresh] = useState(0);
+  const [themePref, setThemePref] = useState(getThemePreference);
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || resolveTheme());
+  const changeTheme = (pref) => {
+    setThemePref(pref);
+    setTheme(setThemePreference(pref));
+  };
+  useEffect(() => {
+    const observer = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
+  }, []);
   const [countsRefresh, setCountsRefresh] = useState(0);
   const { stock, movements, warehouses, loading, error, updatedAt, reload } = useLiveData();
   const items = useMemo(() => buildItems(stock), [stock]);
@@ -416,6 +454,7 @@ export default function App() {
             <p>{current.subtitle}</p>
           </div>
           <div className="topbar-actions">
+            <ThemeToggle theme={theme} onChange={changeTheme} />
             <button className="btn btn-secondary btn-refresh" onClick={reload} disabled={loading} title="Refresh data">
               <RefreshCw size={15} className={loading ? "spin" : ""} />
               <span className="hide-sm">
@@ -434,6 +473,8 @@ export default function App() {
               user={auth.user}
               onChangePassword={() => setDrawer({ type: "password" })}
               onSignOut={auth.signOut}
+              themePref={themePref}
+              onTheme={changeTheme}
             />
           </div>
         </header>
