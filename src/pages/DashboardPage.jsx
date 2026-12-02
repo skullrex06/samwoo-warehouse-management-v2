@@ -84,22 +84,28 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
       </div>
 
       <div className="quick-actions">
+        {actions.canEdit && (
         <button className="quick-action" onClick={() => actions.openMovement("incoming")}>
           <span className="qa-icon tone-green"><PackagePlus size={18} /></span>
           <span><strong>Receive stock</strong><small>Record goods in</small></span>
         </button>
+        )}
+        {actions.canEdit && (
         <button className="quick-action" onClick={() => actions.openMovement("outgoing")}>
           <span className="qa-icon tone-blue"><Truck size={18} /></span>
           <span><strong>New outgoing</strong><small>Reserve for an order</small></span>
         </button>
+        )}
         <button className="quick-action" onClick={() => actions.openMovement("transfer")}>
           <span className="qa-icon tone-violet"><ArrowLeftRight size={18} /></span>
           <span><strong>Transfer</strong><small>Move to a new location</small></span>
         </button>
+        {actions.canEdit && (
         <button className="quick-action" onClick={() => actions.openMovement("scrap")}>
           <span className="qa-icon tone-red"><AlertTriangle size={18} /></span>
           <span><strong>Scrap / defect</strong><small>Write off damaged stock</small></span>
         </button>
+        )}
       </div>
 
       <div className="grid-2">
@@ -130,9 +136,11 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
                         : `${doc.lines.length} lines`}
                     </span>
                   </div>
+{actions.canEdit && (
                   <button className="btn btn-sm btn-success" onClick={() => actions.dispatchLines(doc.lines, doc)}>
                     Dispatch
                   </button>
+)}
                 </li>
               ))}
             </ul>
@@ -172,9 +180,11 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
                         </span>
                       </div>
                     </div>
+{actions.canEdit && (
                     <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", { itemId: item.id })}>
                       Receive
                     </button>
+)}
                   </li>
                 );
               })}
@@ -207,7 +217,7 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
                   </span>
                 </div>
                 <ExpiryBadge date={lot.expiry_date} />
-                {daysUntil(lot.expiry_date) < 0 ? (
+                {!actions.canEdit ? null : daysUntil(lot.expiry_date) < 0 ? (
                   <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("scrap", { stockId: lot.id })}>
                     Write off
                   </button>

@@ -22,6 +22,8 @@ import {
   ScanLine,
   Truck,
   XCircle,
+  Pencil,
+  Trash2,
 } from "lucide-react";
 import { apiRequest } from "./api.js";
 import { buildItems, isLowStock, warehouseName } from "./format.js";
@@ -36,6 +38,7 @@ import LotFormDrawer from "./components/LotFormDrawer.jsx";
 import ImportDrawer from "./components/ImportDrawer.jsx";
 import OutgoingDrawer from "./components/OutgoingDrawer.jsx";
 import ScanReceiveDrawer from "./components/ScanReceiveDrawer.jsx";
+import EditMovementDrawer from "./components/EditMovementDrawer.jsx";
 import OutgoingPage from "./pages/OutgoingPage.jsx";
 import PrintPage from "./pages/PrintPage.jsx";
 import StockDetailDrawer from "./components/StockDetailDrawer.jsx";
@@ -47,15 +50,16 @@ import { getThemePreference, resolveTheme, setThemePreference } from "./theme.js
 
 const routes = [
   { slug: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview", subtitle: "Warehouse overview at a glance" },
-  { slug: "stock", label: "Stock", icon: Package, group: "Inventory", subtitle: "Items, quantities and locations", primary: { label: "Add item", run: (a) => a.openItemForm() } },
+  { slug: "stock", label: "Stock", icon: Package, group: "Inventory", subtitle: "Items, quantities and locations", adminAction: true, primary: { label: "Add item", run: (a) => a.openItemForm() } },
   { slug: "counts", label: "Stock Count", icon: ClipboardCheck, group: "Inventory", subtitle: "Count physical stock and correct differences", primary: { label: "New count", run: (a) => a.openNewCount() } },
   { slug: "history", label: "Movement History", icon: History, group: "Inventory", subtitle: "Every stock change, newest first" },
-  { slug: "incoming", label: "Incoming", icon: PackagePlus, group: "Operations", subtitle: "Goods received into the warehouse", primary: { label: "Receive stock", run: (a) => a.openMovement("incoming") } },
-  { slug: "outgoing", label: "Outgoing", icon: Truck, group: "Operations", subtitle: "Orders reserved and dispatched to customers", primary: { label: "New outgoing", run: (a) => a.openMovement("outgoing") } },
+  { slug: "incoming", label: "Incoming", icon: PackagePlus, group: "Operations", subtitle: "Goods received into the warehouse", adminAction: true, primary: { label: "Receive stock", run: (a) => a.openMovement("incoming") } },
+  { slug: "outgoing", label: "Outgoing", icon: Truck, group: "Operations", subtitle: "Orders reserved and dispatched to customers", adminAction: true, primary: { label: "New outgoing", run: (a) => a.openMovement("outgoing") } },
   { slug: "transfers", label: "Transfers", icon: ArrowLeftRight, group: "Operations", subtitle: "Stock moves between departments and locations", primary: { label: "New transfer", run: (a) => a.openMovement("transfer") } },
-  { slug: "scrap", label: "Scrap & Defect", icon: AlertTriangle, group: "Operations", subtitle: "Damaged and written-off stock", primary: { label: "Record scrap / defect", run: (a) => a.openMovement("scrap") } },
+  { slug: "scrap", label: "Scrap & Defect", icon: AlertTriangle, group: "Operations", subtitle: "Damaged and written-off stock", adminAction: true, primary: { label: "Record scrap / defect", run: (a) => a.openMovement("scrap") } },
   { slug: "users", label: "Users", icon: Users, group: "Admin", adminOnly: true, subtitle: "Team accounts and access", primary: { label: "Add user", run: (a) => a.openUserForm() } },
 ];
+const EDITABLE_TYPES = ["INCOMING", "OUTGOING", "SCRAP", "DEFECT"];
 const groups = ["Overview", "Inventory", "Operations", "Admin"];
 
 function ThemeToggle({ theme, onChange }) {
@@ -251,6 +255,35 @@ export default function App() {
     openNewCount: () => setDrawer({ type: "newCount" }),
     reload,
     canDelete: auth.isAdmin,
+    canEdit: auth.isAdmin,
+    editMovement: (movement) => setDrawer({ type: "editMovement", movement }),
+    async deleteMovement(m) {
+      const label = { INCOMING: "incoming", OUTGOING: "outgoing", SCRAP: "scrap", DEFECT: "defect" }[m.movement_type] ?? "this";
+      const effect =
+        m.movement_type === "INCOMING"
+          ? `${m.quantity} ${m.unit ?? ""} will be removed from stock again.`
+          : m.movement_type === "OUTGOING" && m.status === "PENDING"
+            ? `The ${m.quantity} ${m.unit ?? ""} reserved will be released.`
+            : m.movement_type === "OUTGOING" && m.status === "COMPLETED"
+              ? `${m.quantity} ${m.unit ?? ""} will be returned to stock.`
+              : m.movement_type === "OUTGOING"
+                ? "Stock is not affected."
+                : `${m.quantity} ${m.unit ?? ""} will be returned to stock.`;
+      const ok = await confirm({
+        title: `Delete this ${label} record?`,
+        message: `${m.item_code}${m.lot_no ? ` lot ${m.lot_no}` : ""} · ${effect} A note of the deletion is kept in Movement History.`,
+        confirmLabel: "Delete record",
+        tone: "danger",
+      });
+      if (!ok) return;
+      try {
+        await apiRequest(`/api/movements/${m.id}`, { method: "DELETE" });
+        notify("Record deleted.");
+        reload();
+      } catch (err) {
+        notify(err.message, "error");
+      }
+    },
     dispatchLines: (lines, doc) => finishLines(lines, doc, "dispatch"),
     cancelLines: (lines, doc) => finishLines(lines, doc, "cancel"),
     dispatch: (m) => finishLines([m], null, "dispatch"),
@@ -309,6 +342,17 @@ export default function App() {
           { value: "other", label: "Other", match: (m) => !Number(m.quantity_change) },
         ]}
         columns={["date", "type", "item", "lot", "quantity", "change", "dept", "details", "reference", "by", "status"]}
+        renderActions={(m) =>
+          auth.isAdmin && EDITABLE_TYPES.includes(m.movement_type) && (
+            <div className="row-actions">
+              <button className="icon-btn" title="Edit" aria-label={`Edit record ${m.id}`} onClick={() => actions.editMovement(m)}>
+                <Pencil size={15} />
+              </button>
+              <button className="icon-btn danger-icon" title="Delete" aria-label={`Delete record ${m.id}`} onClick={() => actions.deleteMovement(m)}>
+                <Trash2 size={15} />
+              </button>
+            </div>
+          )}
         emptyIcon={History}
         emptyTitle="No movements yet"
         emptyMessage="Receiving, dispatching and adjusting stock will build up the history here."
@@ -321,24 +365,38 @@ export default function App() {
         key="incoming"
         types={["INCOMING"]}
         toolbarActions={
-          <button className="btn btn-secondary" onClick={() => actions.openScanReceive()}>
-            <ScanLine size={15} /> Scan supplier DO
-          </button>
+          auth.isAdmin && (
+            <button className="btn btn-secondary" onClick={() => actions.openScanReceive()}>
+              <ScanLine size={15} /> Scan supplier DO
+            </button>
+          )
         }
         columns={["date", "item", "lot", "quantity", "dept", "supplier", "reference", "to", "by"]}
         renderActions={(m) => (
-          <button
-            className="btn btn-sm btn-secondary"
-            title="Print goods received note"
-            onClick={() => actions.printDocument("grn", { reference: m.reference, lines: [m] })}
-          >
-            <Printer size={14} /> GRN
-          </button>
+          <div className="row-actions">
+            <button
+              className="btn btn-sm btn-secondary"
+              title="Print goods received note"
+              onClick={() => actions.printDocument("grn", { reference: m.reference, lines: [m] })}
+            >
+              <Printer size={14} /> GRN
+            </button>
+            {auth.isAdmin && (
+              <>
+                <button className="icon-btn" title="Edit" aria-label={`Edit record ${m.id}`} onClick={() => actions.editMovement(m)}>
+                  <Pencil size={15} />
+                </button>
+                <button className="icon-btn danger-icon" title="Delete" aria-label={`Delete record ${m.id}`} onClick={() => actions.deleteMovement(m)}>
+                  <Trash2 size={15} />
+                </button>
+              </>
+            )}
+          </div>
         )}
         emptyIcon={PackagePlus}
         emptyTitle="No goods received yet"
         emptyMessage="Record deliveries from suppliers to add stock."
-        emptyAction={<button className="btn btn-primary" onClick={() => actions.openMovement("incoming")}><Plus size={16} /> Receive stock</button>}
+        emptyAction={auth.isAdmin && <button className="btn btn-primary" onClick={() => actions.openMovement("incoming")}><Plus size={16} /> Receive stock</button>}
         exportName="incoming"
       />
     ),
@@ -379,10 +437,21 @@ export default function App() {
           { value: "SCRAP", label: "Scrap", match: (m) => m.movement_type === "SCRAP" },
         ]}
         columns={["date", "type", "item", "lot", "quantity", "dept", "reason", "by"]}
+        renderActions={(m) =>
+          auth.isAdmin && EDITABLE_TYPES.includes(m.movement_type) && (
+            <div className="row-actions">
+              <button className="icon-btn" title="Edit" aria-label={`Edit record ${m.id}`} onClick={() => actions.editMovement(m)}>
+                <Pencil size={15} />
+              </button>
+              <button className="icon-btn danger-icon" title="Delete" aria-label={`Delete record ${m.id}`} onClick={() => actions.deleteMovement(m)}>
+                <Trash2 size={15} />
+              </button>
+            </div>
+          )}
         emptyIcon={AlertTriangle}
         emptyTitle="No scrap or defects recorded"
         emptyMessage="Write off damaged or disposed stock here."
-        emptyAction={<button className="btn btn-primary" onClick={() => actions.openMovement("scrap")}><Plus size={16} /> Record scrap / defect</button>}
+        emptyAction={auth.isAdmin && <button className="btn btn-primary" onClick={() => actions.openMovement("scrap")}><Plus size={16} /> Record scrap / defect</button>}
         exportName="scrap-defect"
       />
     ),
@@ -463,7 +532,7 @@ export default function App() {
                   : "Refresh"}
               </span>
             </button>
-            {current.primary && (
+            {current.primary && (!current.adminAction || auth.isAdmin) && (
               <button className="btn btn-primary" onClick={() => current.primary.run(actions)}>
                 <Plus size={16} />
                 <span className="hide-sm">{current.primary.label}</span>
@@ -544,6 +613,15 @@ export default function App() {
       )}
       {drawer?.type === "import" && (
         <ImportDrawer warehouses={warehouses} stock={stock} onClose={closeDrawer} onImported={reload} />
+      )}
+      {drawer?.type === "editMovement" && (
+        <EditMovementDrawer
+          movement={drawer.movement}
+          stock={stock}
+          warehouses={warehouses}
+          onClose={closeDrawer}
+          onSaved={reload}
+        />
       )}
       {drawer?.type === "lotForm" && (
         <LotFormDrawer lot={drawer.lot} stock={stock} warehouses={warehouses} onClose={closeDrawer} onSaved={reload} />

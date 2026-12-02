@@ -39,6 +39,8 @@ import {
   dispatchOutgoing,
   cancelOutgoing,
   finishOutgoingBatch,
+  updateMovement,
+  deleteMovement,
   createTransfer,
   createScrap,
 } from "./movements.js";
@@ -86,19 +88,19 @@ const routes = [
 
   ["GET", /^\/api\/warehouses$/, "user", ({ env }) => listWarehouses(env)],
 
-  ["POST", /^\/api\/items$/, "user", ({ env, request, user }) => created(createItem(env, request, user))],
-  ["PUT", /^\/api\/items\/(\d+)$/, "user", ({ env, request, params }) => updateItem(env, request, id(params))],
+  ["POST", /^\/api\/items$/, "admin", ({ env, request, user }) => created(createItem(env, request, user))],
+  ["PUT", /^\/api\/items\/(\d+)$/, "admin", ({ env, request, params }) => updateItem(env, request, id(params))],
   ["DELETE", /^\/api\/items\/(\d+)$/, "admin", ({ env, user, params }) => deleteItem(env, id(params), user)],
 
   ["POST", /^\/api\/import\/preview$/, "admin", ({ env, request, user }) => importStock(env, request, user, { dryRun: true })],
   ["POST", /^\/api\/import$/, "admin", ({ env, request, user }) => importStock(env, request, user)],
-  ["POST", /^\/api\/movements\/incoming-batch\/preview$/, "user", ({ env, request, user }) =>
+  ["POST", /^\/api\/movements\/incoming-batch\/preview$/, "admin", ({ env, request, user }) =>
     importStock(env, request, user, { dryRun: true, mode: "receive" })],
-  ["POST", /^\/api\/movements\/incoming-batch$/, "user", ({ env, request, user }) =>
+  ["POST", /^\/api\/movements\/incoming-batch$/, "admin", ({ env, request, user }) =>
     importStock(env, request, user, { mode: "receive" })],
 
   ["GET", /^\/api\/stock$/, "user", ({ env }) => listStock(env)],
-  ["PUT", /^\/api\/stock\/(\d+)$/, "user", ({ env, request, user, params }) => updateLot(env, request, id(params), user)],
+  ["PUT", /^\/api\/stock\/(\d+)$/, "admin", ({ env, request, user, params }) => updateLot(env, request, id(params), user)],
   ["DELETE", /^\/api\/stock\/(\d+)$/, "admin", ({ env, user, params }) => deleteLot(env, id(params), user)],
 
   ["GET", /^\/api\/counts$/, "user", ({ env }) => listCounts(env)],
@@ -109,14 +111,16 @@ const routes = [
   ["POST", /^\/api\/counts\/(\d+)\/cancel$/, "user", ({ env, user, params }) => cancelCount(env, id(params), user)],
 
   ["GET", /^\/api\/movements$/, "user", ({ env, url }) => listMovements(env, url)],
-  ["POST", /^\/api\/movements\/incoming$/, "user", ({ env, request, user }) => created(createIncoming(env, request, user))],
-  ["POST", /^\/api\/movements\/outgoing$/, "user", ({ env, request, user }) => created(createOutgoing(env, request, user))],
+  ["POST", /^\/api\/movements\/incoming$/, "admin", ({ env, request, user }) => created(createIncoming(env, request, user))],
+  ["POST", /^\/api\/movements\/outgoing$/, "admin", ({ env, request, user }) => created(createOutgoing(env, request, user))],
   ["POST", /^\/api\/movements\/transfer$/, "user", ({ env, request, user }) => created(createTransfer(env, request, user))],
-  ["POST", /^\/api\/movements\/scrap$/, "user", ({ env, request, user }) => created(createScrap(env, request, user))],
-  ["POST", /^\/api\/movements\/dispatch$/, "user", ({ env, request, user }) => finishOutgoingBatch(env, request, user, "dispatch")],
-  ["POST", /^\/api\/movements\/cancel$/, "user", ({ env, request, user }) => finishOutgoingBatch(env, request, user, "cancel")],
-  ["POST", /^\/api\/movements\/(\d+)\/dispatch$/, "user", ({ env, user, params }) => dispatchOutgoing(env, id(params), user)],
-  ["POST", /^\/api\/movements\/(\d+)\/cancel$/, "user", ({ env, user, params }) => cancelOutgoing(env, id(params), user)],
+  ["POST", /^\/api\/movements\/scrap$/, "admin", ({ env, request, user }) => created(createScrap(env, request, user))],
+  ["PUT", /^\/api\/movements\/(\d+)$/, "admin", ({ env, request, user, params }) => updateMovement(env, request, id(params), user)],
+  ["DELETE", /^\/api\/movements\/(\d+)$/, "admin", ({ env, user, params }) => deleteMovement(env, id(params), user)],
+  ["POST", /^\/api\/movements\/dispatch$/, "admin", ({ env, request, user }) => finishOutgoingBatch(env, request, user, "dispatch")],
+  ["POST", /^\/api\/movements\/cancel$/, "admin", ({ env, request, user }) => finishOutgoingBatch(env, request, user, "cancel")],
+  ["POST", /^\/api\/movements\/(\d+)\/dispatch$/, "admin", ({ env, user, params }) => dispatchOutgoing(env, id(params), user)],
+  ["POST", /^\/api\/movements\/(\d+)\/cancel$/, "admin", ({ env, user, params }) => cancelOutgoing(env, id(params), user)],
 ];
 
 export default {

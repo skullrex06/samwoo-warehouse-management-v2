@@ -175,7 +175,7 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
               title="No items yet"
               message="Add your first item to start tracking stock."
               action={
-                <button className="btn btn-primary" onClick={() => actions.openItemForm()}>
+                actions.canEdit && <button className="btn btn-primary" onClick={() => actions.openItemForm()}>
                   <Plus size={16} /> Add item
                 </button>
               }
@@ -293,26 +293,30 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
                       <td className="actions" onClick={(event) => event.stopPropagation()}>
                         <div className="row-actions">
                           {noStock ? (
-                            <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", { itemId: row.item_id })}>
-                              <PackagePlus size={14} /> Receive
-                            </button>
+                            actions.canEdit && (
+                              <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", { itemId: row.item_id })}>
+                                <PackagePlus size={14} /> Receive
+                              </button>
+                            )
                           ) : (
                             <>
-                              <button
-                                className="btn btn-sm btn-secondary"
-                                onClick={() => actions.openMovement("outgoing", { stockId: row.id })}
-                                disabled={available <= 0}
-                              >
-                                <Truck size={14} /> Issue
-                              </button>
+                              {actions.canEdit && (
+                                <button
+                                  className="btn btn-sm btn-secondary"
+                                  onClick={() => actions.openMovement("outgoing", { stockId: row.id })}
+                                  disabled={available <= 0}
+                                >
+                                  <Truck size={14} /> Issue
+                                </button>
+                              )}
                               <RowMenu
                                 label={`More actions for ${row.item_code} ${row.lot_no || ""}`}
                                 items={[
-                                  { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: row.item_id, warehouse: row.warehouse, lotNo: row.lot_no }) },
+                                  actions.canEdit && { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: row.item_id, warehouse: row.warehouse, lotNo: row.lot_no }) },
                                   { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: row.id }) },
-                                  { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: row.id }) },
-                                  { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(row) },
-                                  { label: "Edit item", icon: Pencil, onSelect: () => actions.openItemForm(item) },
+                                  actions.canEdit && { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: row.id }) },
+                                  actions.canEdit && { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(row) },
+                                  actions.canEdit && { label: "Edit item", icon: Pencil, onSelect: () => actions.openItemForm(item) },
                                   actions.canDelete && { label: "Delete lot", icon: Trash2, danger: true, onSelect: () => actions.deleteLot(row) },
                                 ].filter(Boolean)}
                               />

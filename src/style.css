@@ -3602,3 +3602,12 @@ a {
 .theme-toggle:hover svg {
   transform: rotate(-15deg);
 }
+
+.icon-btn.danger-icon {
+  color: var(--danger);
+}
+
+.icon-btn.danger-icon:hover {
+  border-color: rgb(220 38 38 / 35%);
+  background: var(--danger-bg);
+}

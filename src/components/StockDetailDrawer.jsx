@@ -64,12 +64,14 @@ export default function StockDetailDrawer({ item, movements, warehouses, actions
 
       <div className="detail-section-head">
         <h4 className="form-section">Lots by department</h4>
-        <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", { itemId: item.id })}>
-          <PackagePlus size={14} /> Receive
-        </button>
+        {actions.canEdit && (
+          <button className="btn btn-sm btn-secondary" onClick={() => actions.openMovement("incoming", { itemId: item.id })}>
+            <PackagePlus size={14} /> Receive
+          </button>
+        )}
       </div>
       {lots.length === 0 ? (
-        <p className="muted small">No stock yet. Use Receive to add the first lot.</p>
+        <p className="muted small">No stock yet.{actions.canEdit ? " Use Receive to add the first lot." : ""}</p>
       ) : (
         <div className="lot-list">
           {lots.map((lot) => (
@@ -90,20 +92,22 @@ export default function StockDetailDrawer({ item, movements, warehouses, actions
                 )}
               </div>
               <div className="row-actions">
-                <button
-                  className="btn btn-sm btn-secondary"
-                  onClick={() => actions.openMovement("outgoing", { stockId: lot.id })}
-                  disabled={availableQuantity(lot) <= 0}
-                >
-                  <Truck size={14} /> Issue
-                </button>
+                {actions.canEdit && (
+                  <button
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => actions.openMovement("outgoing", { stockId: lot.id })}
+                    disabled={availableQuantity(lot) <= 0}
+                  >
+                    <Truck size={14} /> Issue
+                  </button>
+                )}
                 <RowMenu
                   label={`More actions for lot ${lot.lot_no || ""}`}
                   items={[
-                    { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: item.id, warehouse: lot.warehouse, lotNo: lot.lot_no }) },
+                    actions.canEdit && { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: item.id, warehouse: lot.warehouse, lotNo: lot.lot_no }) },
                     { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: lot.id }) },
-                    { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: lot.id }) },
-                    { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(lot) },
+                    actions.canEdit && { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: lot.id }) },
+                    actions.canEdit && { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(lot) },
                     canDelete && { label: "Delete lot", icon: Trash2, danger: true, onSelect: () => actions.deleteLot(lot) },
                   ].filter(Boolean)}
                 />
@@ -153,6 +157,7 @@ export default function StockDetailDrawer({ item, movements, warehouses, actions
         </ul>
       )}
 
+      {actions.canEdit && (
       <div className="detail-footer">
         <button className="btn btn-secondary" onClick={() => actions.openItemForm(item)}>
           <Pencil size={15} /> Edit item
@@ -163,6 +168,7 @@ export default function StockDetailDrawer({ item, movements, warehouses, actions
           </button>
         )}
       </div>
+      )}
     </Drawer>
   );
 }

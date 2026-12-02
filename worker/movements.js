@@ -480,3 +480,161 @@ export async function createScrap(env, request, user) {
     failure: new HttpError(409, `Kuantiti melebihi stok tersedia (${available} ${lot.unit}).`),
   });
 }
+
+// ---------------------------------------------------------------------------
+// Editing and deleting recorded movements (admin only).
+
+const EDITABLE_TYPES = ["INCOMING", "OUTGOING", "SCRAP", "DEFECT"];
+
+// How a movement affects its lot: on-hand quantity and reserved quantity per
+// unit of movement quantity.
+function effectOf(movement) {
+  const type = movement.movement_type;
+  if (type === "INCOMING") return { onHand: 1, reserved: 0 };
+  if (type === "SCRAP" || type === "DEFECT") return { onHand: -1, reserved: 0 };
+  if (type === "OUTGOING") {
+    if (movement.status === "PENDING") return { onHand: 0, reserved: 1 };
+    if (movement.status === "COMPLETED") return { onHand: -1, reserved: 0 };
+  }
+  return { onHand: 0, reserved: 0 };
+}
+
+async function getEditableMovement(env, id) {
+  const movement = await env.DB.prepare("SELECT * FROM stock_movements WHERE id = ?").bind(id).first();
+  if (!movement) throw new HttpError(404, "Rekod pergerakan tidak dijumpai.");
+  if (!EDITABLE_TYPES.includes(movement.movement_type)) {
+    throw new HttpError(400, "Hanya rekod Incoming, Outgoing, Scrap dan Defect boleh diubah atau dipadam.");
+  }
+  return movement;
+}
+
+// Applies a change of `onHand` / `reserved` to the lot inside a batch, aborting
+// (and rolling back) if the lot would go negative or below its reservations.
+function lotChange(env, lotId, onHand, reserved) {
+  return [
+    env.DB
+      .prepare(
+        abortUnless(`EXISTS (SELECT 1 FROM stock_lots WHERE id = ?
+          AND quantity + ? >= 0 AND reserved_quantity + ? >= -0.000001
+          AND quantity + ? >= reserved_quantity + ? - 0.000001)`)
+      )
+      .bind(lotId, onHand, reserved, onHand, reserved),
+    env.DB
+      .prepare(
+        `UPDATE stock_lots SET quantity = quantity + ?, reserved_quantity = MAX(reserved_quantity + ?, 0),
+           updated_at = datetime('now') WHERE id = ?`
+      )
+      .bind(onHand, reserved, lotId),
+  ];
+}
+
+async function lotOrFail(env, movement) {
+  if (movement.stock_id == null) throw new HttpError(409, "Lot untuk rekod ini sudah dipadam.");
+  const lot = await env.DB.prepare(`${LOT_SELECT_FOR_CHECK} WHERE l.id = ?`).bind(movement.stock_id).first();
+  if (!lot) throw new HttpError(409, "Lot untuk rekod ini sudah dipadam, jadi rekod ini tidak boleh diubah.");
+  return lot;
+}
+
+function stockError(lot) {
+  const available = Number(lot.quantity) - Number(lot.reserved_quantity);
+  return new HttpError(
+    409,
+    `Tidak cukup stok untuk perubahan ini (${lot.item_code}${lot.lot_no ? ` lot ${lot.lot_no}` : ""}: ` +
+      `on hand ${Number(lot.quantity)}, tersedia ${available} ${lot.unit}).`
+  );
+}
+
+// Body: { quantity?, party?, reference?, reason?, notes?, type? (SCRAP|DEFECT) }
+export async function updateMovement(env, request, id, user) {
+  const body = await readJson(request);
+  const movement = await getEditableMovement(env, id);
+  const oldQ = Number(movement.quantity);
+  const newQ = body.quantity === undefined ? oldQ : positiveQuantity(body.quantity);
+  if (movement.status === "CANCELLED" && newQ !== oldQ) {
+    throw new HttpError(409, "Kuantiti pesanan yang dibatalkan tidak boleh diubah.");
+  }
+
+  let type = movement.movement_type;
+  if ((type === "SCRAP" || type === "DEFECT") && body.type !== undefined) {
+    const next = String(body.type).toUpperCase();
+    if (next !== "SCRAP" && next !== "DEFECT") throw new HttpError(400, "Jenis mesti SCRAP atau DEFECT.");
+    type = next;
+  }
+  const field = (name) => (body[name] === undefined ? movement[name] : text(body[name]));
+  const party = field("party");
+  const reason = field("reason");
+  if (movement.movement_type === "OUTGOING" && !party) throw new HttpError(400, "Sila isi pelanggan / destinasi.");
+  if ((type === "SCRAP" || type === "DEFECT") && !reason) throw new HttpError(400, "Sila nyatakan sebab.");
+
+  const effect = effectOf(movement);
+  const delta = newQ - oldQ;
+  const statements = [];
+  if (delta !== 0) {
+    const lot = await lotOrFail(env, movement);
+    statements.push(...lotChange(env, lot.id, effect.onHand * delta, effect.reserved * delta));
+    statements.lotForError = lot;
+  }
+  const quantityChange = effect.onHand * newQ;
+  statements.push(
+    env.DB
+      .prepare(
+        `UPDATE stock_movements SET movement_type = ?, quantity = ?, quantity_change = ?, party = ?, reference = ?,
+           reason = ?, notes = ?, updated_by = ?, updated_at = datetime('now')
+         WHERE id = ? AND quantity = ? AND status = ?
+         RETURNING *`
+      )
+      .bind(type, newQ, quantityChange, party, field("reference"), reason, field("notes"), user.name, id, oldQ, movement.status)
+  );
+
+  try {
+    const results = await env.DB.batch(statements);
+    const updated = results.at(-1).results?.[0];
+    if (!updated) throw new HttpError(409, "Rekod ini telah berubah. Muat semula dan cuba lagi.");
+    return updated;
+  } catch (error) {
+    if (isAbort(error)) throw stockError(statements.lotForError);
+    throw error;
+  }
+}
+
+// Deletes a record and reverses its effect on stock. A short audit entry is
+// kept in Movement History.
+export async function deleteMovement(env, id, user) {
+  const movement = await getEditableMovement(env, id);
+  const effect = effectOf(movement);
+  const q = Number(movement.quantity);
+  const statements = [];
+  let lot = null;
+  if (effect.onHand || effect.reserved) {
+    lot = await lotOrFail(env, movement);
+    statements.push(...lotChange(env, lot.id, -effect.onHand * q, -effect.reserved * q));
+  }
+  const label = { INCOMING: "Incoming", OUTGOING: "Outgoing", SCRAP: "Scrap", DEFECT: "Defect" }[movement.movement_type];
+  const status = movement.movement_type === "OUTGOING" ? { PENDING: " (pending)", COMPLETED: " (dispatched)", CANCELLED: " (cancelled)" }[movement.status] : "";
+  statements.push(
+    env.DB
+      .prepare(
+        `INSERT INTO stock_movements
+           (movement_type, status, stock_id, item_code, item_name, unit, quantity, quantity_change,
+            reference, party, notes, completed_at, created_by, completed_by, warehouse, lot_no, expiry_date)
+         SELECT 'ADJUSTMENT', 'COMPLETED', stock_id, item_code, item_name, unit, 0, 0,
+           reference, party, ?, datetime('now'), ?, ?, warehouse, lot_no, expiry_date
+         FROM stock_movements WHERE id = ?`
+      )
+      .bind(
+        `Record deleted: ${label}${status} ${q} ${movement.unit ?? ""} (record #${id}, by ${movement.created_by ?? "unknown"})`.replace(/\s+/g, " "),
+        user.name,
+        user.name,
+        id
+      ),
+    env.DB.prepare("DELETE FROM stock_movements WHERE id = ? AND quantity = ? AND status = ?").bind(id, q, movement.status)
+  );
+
+  try {
+    await env.DB.batch(statements);
+    return { id, deleted: true };
+  } catch (error) {
+    if (isAbort(error)) throw stockError(lot);
+    throw error;
+  }
+}

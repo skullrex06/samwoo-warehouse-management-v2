@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Download, Plus, Printer, Truck } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Pencil, Plus, Printer, Trash2, Truck } from "lucide-react";
 import { formatDate, formatDateTime, formatNumber, groupDocuments, matchesSearch, warehouseName } from "../format.js";
 import { downloadCsv } from "../csv.js";
 import { Card, EmptyState, SearchInput, Segmented, Toolbar } from "../components/ui.jsx";
@@ -103,7 +103,7 @@ export default function OutgoingPage({ movements, warehouses, loading, actions }
               title="No outgoing orders"
               message="Create an order to reserve stock, then dispatch it when it ships."
               action={
-                <button className="btn btn-primary" onClick={() => actions.openOutgoing()}>
+                actions.canEdit && <button className="btn btn-primary" onClick={() => actions.openOutgoing()}>
                   <Plus size={16} /> New outgoing
                 </button>
               }
@@ -160,7 +160,7 @@ export default function OutgoingPage({ movements, warehouses, loading, actions }
                             <button className="btn btn-sm btn-secondary" onClick={() => actions.printDocument("do", doc)} title="Print delivery order">
                               <Printer size={14} /> DO
                             </button>
-                            {doc.pending.length > 0 && (
+                            {actions.canEdit && doc.pending.length > 0 && (
                               <>
                                 <button className="btn btn-sm btn-success" onClick={() => actions.dispatchLines(doc.pending, doc)}>
                                   Dispatch{doc.pending.length < doc.lines.length || doc.lines.length > 1 ? ` (${doc.pending.length})` : ""}
@@ -213,13 +213,23 @@ export default function OutgoingPage({ movements, warehouses, loading, actions }
                                       {m.completed_by && <div className="muted small">by {m.completed_by}</div>}
                                     </td>
                                     <td className="actions">
-                                      {m.status === "PENDING" && doc.lines.length > 1 && (
+                                      {actions.canEdit && (
                                         <div className="row-actions">
-                                          <button className="btn btn-sm btn-secondary" onClick={() => actions.dispatchLines([m], doc)}>
-                                            Dispatch line
+                                          {m.status === "PENDING" && doc.lines.length > 1 && (
+                                            <>
+                                              <button className="btn btn-sm btn-secondary" onClick={() => actions.dispatchLines([m], doc)}>
+                                                Dispatch line
+                                              </button>
+                                              <button className="btn btn-sm btn-secondary" onClick={() => actions.cancelLines([m], doc)}>
+                                                Cancel line
+                                              </button>
+                                            </>
+                                          )}
+                                          <button className="icon-btn" title="Edit" aria-label={`Edit line ${m.id}`} onClick={() => actions.editMovement(m)}>
+                                            <Pencil size={15} />
                                           </button>
-                                          <button className="btn btn-sm btn-secondary" onClick={() => actions.cancelLines([m], doc)}>
-                                            Cancel line
+                                          <button className="icon-btn danger-icon" title="Delete" aria-label={`Delete line ${m.id}`} onClick={() => actions.deleteMovement(m)}>
+                                            <Trash2 size={15} />
                                           </button>
                                         </div>
                                       )}

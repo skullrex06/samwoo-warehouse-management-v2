@@ -97,7 +97,9 @@ const SCHEMA = [
     to_warehouse TEXT,
     to_stock_id INTEGER,
     lot_no TEXT,
-    expiry_date TEXT
+    expiry_date TEXT,
+    updated_by TEXT,
+    updated_at TEXT
   )`,
   "CREATE INDEX IF NOT EXISTS idx_movements_type ON stock_movements (movement_type, status)",
   "CREATE INDEX IF NOT EXISTS idx_movements_stock ON stock_movements (stock_id)",
@@ -114,6 +116,8 @@ const LATER_MOVEMENT_COLUMNS = [
   "to_stock_id INTEGER",
   "lot_no TEXT",
   "expiry_date TEXT",
+  "updated_by TEXT",
+  "updated_at TEXT",
 ];
 
 async function tableExists(env, name) {
@@ -176,7 +180,7 @@ let schemaReady = null;
 
 // Bump whenever SCHEMA, extra schemas or migrations change, so existing
 // databases run the (idempotent) migration once more.
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 // Fast path: one query when the database is already at SCHEMA_VERSION.
 async function migrateIfNeeded(env, extraSchema) {
