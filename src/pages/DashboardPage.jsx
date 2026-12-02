@@ -83,7 +83,7 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
         />
       </div>
 
-      <div className="quick-actions">
+      {actions.canEdit && <div className="quick-actions">
         {actions.canEdit && (
         <button className="quick-action" onClick={() => actions.openMovement("incoming")}>
           <span className="qa-icon tone-green"><PackagePlus size={18} /></span>
@@ -106,7 +106,7 @@ export default function DashboardPage({ stock, movements, warehouses, loading, a
           <span><strong>Scrap / defect</strong><small>Write off damaged stock</small></span>
         </button>
         )}
-      </div>
+      </div>}
 
       <div className="grid-2">
         <Card

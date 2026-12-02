@@ -51,11 +51,11 @@ import { getThemePreference, resolveTheme, setThemePreference } from "./theme.js
 const routes = [
   { slug: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "Overview", subtitle: "Warehouse overview at a glance" },
   { slug: "stock", label: "Stock", icon: Package, group: "Inventory", subtitle: "Items, quantities and locations", adminAction: true, primary: { label: "Add item", run: (a) => a.openItemForm() } },
-  { slug: "counts", label: "Stock Count", icon: ClipboardCheck, group: "Inventory", subtitle: "Count physical stock and correct differences", primary: { label: "New count", run: (a) => a.openNewCount() } },
+  { slug: "counts", label: "Stock Count", icon: ClipboardCheck, group: "Inventory", subtitle: "Count physical stock and correct differences", adminAction: true, primary: { label: "New count", run: (a) => a.openNewCount() } },
   { slug: "history", label: "Movement History", icon: History, group: "Inventory", subtitle: "Every stock change, newest first" },
   { slug: "incoming", label: "Incoming", icon: PackagePlus, group: "Operations", subtitle: "Goods received into the warehouse", adminAction: true, primary: { label: "Receive stock", run: (a) => a.openMovement("incoming") } },
   { slug: "outgoing", label: "Outgoing", icon: Truck, group: "Operations", subtitle: "Orders reserved and dispatched to customers", adminAction: true, primary: { label: "New outgoing", run: (a) => a.openMovement("outgoing") } },
-  { slug: "transfers", label: "Transfers", icon: ArrowLeftRight, group: "Operations", subtitle: "Stock moves between departments and locations", primary: { label: "New transfer", run: (a) => a.openMovement("transfer") } },
+  { slug: "transfers", label: "Transfers", icon: ArrowLeftRight, group: "Operations", subtitle: "Stock moves between departments and locations", adminAction: true, primary: { label: "New transfer", run: (a) => a.openMovement("transfer") } },
   { slug: "scrap", label: "Scrap & Defect", icon: AlertTriangle, group: "Operations", subtitle: "Damaged and written-off stock", adminAction: true, primary: { label: "Record scrap / defect", run: (a) => a.openMovement("scrap") } },
   { slug: "users", label: "Users", icon: Users, group: "Admin", adminOnly: true, subtitle: "Team accounts and access", primary: { label: "Add user", run: (a) => a.openUserForm() } },
 ];
@@ -410,7 +410,7 @@ export default function App() {
         emptyIcon={ArrowLeftRight}
         emptyTitle="No transfers yet"
         emptyMessage="Move items between locations and the record will appear here."
-        emptyAction={<button className="btn btn-primary" onClick={() => actions.openMovement("transfer")}><Plus size={16} /> New transfer</button>}
+        emptyAction={auth.isAdmin && <button className="btn btn-primary" onClick={() => actions.openMovement("transfer")}><Plus size={16} /> New transfer</button>}
         exportName="transfers"
       />
     ),

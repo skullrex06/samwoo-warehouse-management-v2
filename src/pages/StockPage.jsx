@@ -313,7 +313,7 @@ export default function StockPage({ stock, warehouses, loading, filter, setFilte
                                 label={`More actions for ${row.item_code} ${row.lot_no || ""}`}
                                 items={[
                                   actions.canEdit && { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: row.item_id, warehouse: row.warehouse, lotNo: row.lot_no }) },
-                                  { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: row.id }) },
+                                  actions.canEdit && { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: row.id }) },
                                   actions.canEdit && { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: row.id }) },
                                   actions.canEdit && { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(row) },
                                   actions.canEdit && { label: "Edit item", icon: Pencil, onSelect: () => actions.openItemForm(item) },

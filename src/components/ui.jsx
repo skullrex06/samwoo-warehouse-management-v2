@@ -95,6 +95,7 @@ export function Spinner() {
 export function RowMenu({ items, label = "More actions" }) {
   const [position, setPosition] = useState(null);
   const buttonRef = useRef(null);
+  const empty = !items.length;
 
   useEffect(() => {
     if (!position) return;
@@ -120,6 +121,8 @@ export function RowMenu({ items, label = "More actions" }) {
       right: Math.max(window.innerWidth - rect.right, 8),
     });
   }
+
+  if (empty) return null;
 
   return (
     <>

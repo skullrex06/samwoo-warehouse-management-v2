@@ -105,7 +105,7 @@ export default function StockDetailDrawer({ item, movements, warehouses, actions
                   label={`More actions for lot ${lot.lot_no || ""}`}
                   items={[
                     actions.canEdit && { label: "Receive into this lot", icon: PackagePlus, onSelect: () => actions.openMovement("incoming", { itemId: item.id, warehouse: lot.warehouse, lotNo: lot.lot_no }) },
-                    { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: lot.id }) },
+                    actions.canEdit && { label: "Transfer", icon: ArrowLeftRight, onSelect: () => actions.openMovement("transfer", { stockId: lot.id }) },
                     actions.canEdit && { label: "Scrap / defect", icon: AlertTriangle, onSelect: () => actions.openMovement("scrap", { stockId: lot.id }) },
                     actions.canEdit && { label: "Edit lot", icon: Pencil, onSelect: () => actions.openLotForm(lot) },
                     canDelete && { label: "Delete lot", icon: Trash2, danger: true, onSelect: () => actions.deleteLot(lot) },

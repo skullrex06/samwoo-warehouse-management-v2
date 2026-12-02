@@ -156,7 +156,7 @@ export function NewCountDrawer({ stock, warehouses, onClose, onCreated }) {
   );
 }
 
-function CountList({ counts, warehouses, loading, onOpen, onNew }) {
+function CountList({ counts, warehouses, loading, onOpen, onNew, canCreate }) {
   if (!counts.length) {
     return (
       <Card>
@@ -165,7 +165,7 @@ function CountList({ counts, warehouses, loading, onOpen, onNew }) {
           title={loading ? "Loading counts…" : "No stock counts yet"}
           message={loading ? null : "Count what's physically on the shelves and correct any differences in one step."}
           action={
-            !loading && (
+            !loading && canCreate && (
               <button className="btn btn-primary" onClick={onNew}>
                 <ClipboardCheck size={16} /> Start a count
               </button>
@@ -451,7 +451,7 @@ function CountSheet({ id, isAdmin, warehouses, onBack, onChanged }) {
             <button className="btn btn-secondary" onClick={() => window.print()}>
               <Printer size={15} /> Print sheet
             </button>
-            {open && (
+            {open && isAdmin && (
               <button className="btn btn-secondary" onClick={cancel}>
                 <XCircle size={15} /> Cancel count
               </button>
@@ -483,7 +483,7 @@ function CountSheet({ id, isAdmin, warehouses, onBack, onChanged }) {
               {formatNumber(stats.net)}
             </strong>
           </div>
-          {open && (
+          {open && isAdmin && (
             <div className="no-print">
               <span>Saving</span>
               <strong className={`save-state save-${saveState}`}>
@@ -505,7 +505,7 @@ function CountSheet({ id, isAdmin, warehouses, onBack, onChanged }) {
         </div>
         {open && !isAdmin && (
           <p className="muted small no-print count-note">
-            When counting is finished, ask an admin to review and post the count.
+            View only. Only admins can enter counted quantities and post the count.
           </p>
         )}
       </Card>
@@ -560,7 +560,7 @@ function CountSheet({ id, isAdmin, warehouses, onBack, onChanged }) {
                     {formatNumber(row.system)} <span className="muted">{row.unit}</span>
                   </td>
                   <td data-label="Counted" className="num">
-                    {open ? (
+                    {open && isAdmin ? (
                       <div className="count-input">
                         <input
                           ref={(el) => (inputs.current[row.stock_id] = el)}
@@ -619,7 +619,7 @@ function CountSheet({ id, isAdmin, warehouses, onBack, onChanged }) {
           </table>
           {visible.length === 0 && <EmptyState title="No items match" message="Try a different search or filter." />}
         </div>
-        {open && (
+        {open && isAdmin && (
           <div className="card-foot no-print">
             Tip: type a quantity and press Enter to move to the next item. Use = when the shelf matches the system.
           </div>
@@ -675,6 +675,7 @@ export default function CountsPage({ params, isAdmin, warehouses, actions, refre
         loading={loading}
         onOpen={(countId) => actions.navigate("counts", { id: countId })}
         onNew={() => actions.openNewCount()}
+        canCreate={isAdmin}
       />
     </div>
   );
